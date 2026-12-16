@@ -1,31 +1,16 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700;800;900&display=swap');
-
-*, html, body, button, input, select, textarea, .app, .modal, .modal-box, .tl-clip, .insp-title {
-  font-family: 'Plus Jakarta Sans', 'Tajawal', system-ui, sans-serif !important;
+@font-face {
+  font-family: 'Tajawal';
+  src: url('libs/Tajawal-Bold.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --xm-font: 'Tajawal', 'Plus Jakarta Sans', 'XMArabic', 'AppFont', system-ui, sans-serif;
+}
+html, body, button, input, select, textarea, .app, .modal, .modal-box, .tl-clip, .insp-title {
+  font-family: var(--xm-font) !important;
 }
 code, pre, .code-area, .tl-time-badge {
   font-family: 'Plus Jakarta Sans', ui-monospace, monospace !important;
-}
-
-/* إصلاح انضغاط مربعات الخزنة عند ظهور شريط المعاينة */
-.xm-pro-lock-bar { flex-shrink: 0 !important; }
-#vault-studio-modal .modal-box { display: flex !important; flex-direction: column !important; }
-#vault-studio-modal #vs-grid-view { flex: 1 !important; min-height: 0 !important; overflow: hidden !important; }
-#vault-studio-modal .vs-grid {
-  flex: 1 !important;
-  min-height: 210px !important;
-  max-height: 58vh !important;
-  align-content: start !important;
-  overflow-y: auto !important;
-}
-#vault-studio-modal .vs-card {
-  height: auto !important;
-  min-height: 145px !important;
-  flex-shrink: 0 !important;
-}
-#vault-studio-modal .vs-card-stage {
-  width: 100% !important;
-  height: 112px !important;
-  min-height: 112px !important;
-  flex-shrink: 0 !important;
 }

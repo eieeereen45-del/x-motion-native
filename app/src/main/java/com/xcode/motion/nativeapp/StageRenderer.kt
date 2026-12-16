@@ -23,7 +23,7 @@ object StageRenderer {
     }
 
     fun initFonts(context: Context) {
-        fontAr = tryLoadFont(context, "font_ar.otf")
+        fontAr = tryLoadFont(context, "libs/Tajawal-Bold.ttf") ?: tryLoadFont(context, "font_ar.otf")
             ?: tryLoadFont(context, "libs/Cairo.ttf")
             ?: Typeface.DEFAULT_BOLD
         fontEn = tryLoadFont(context, "font_en.ttf")

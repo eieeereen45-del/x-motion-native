@@ -35,38 +35,20 @@ class MainActivity : Activity() {
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var webView: WebView
-    private lateinit var stageView: NativeStageView
     private lateinit var timelineView: NativeTimelineView
     private lateinit var toastView: TextView
 
     @Volatile private var modalOpen = true
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var exporter: NativeExportEngine? = null
-    private var lastNanos = 0L
     private var hideToastRunnable: Runnable? = null
-
-    private val frameCb = object : Choreographer.FrameCallback {
-        override fun doFrame(nanos: Long) {
-            if (!state.playing) return
-            if (lastNanos != 0L) {
-                val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                state.time += dt
-                if (state.time >= state.duration) state.time = 0f
-                timelineView.syncFromEngine()
-                stageView.invalidate()
-                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged(${state.time})")
-            }
-            lastNanos = nanos
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // تحميل خطوط x$ العربية والإنجليزية الأصلية
+        // تحميل خط Tajawal العربي والإنجليزي
         StageRenderer.initFonts(this)
 
         val dp = resources.displayMetrics.density
@@ -75,7 +57,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الطبقة الأساسية: واجهة x$ الأصلية
+        // 1) الواجهة الأصلية + المسرح الحقيقي الوحيد (يدعم السكريبتات والخزنة وجولة ? بالكامل)
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -136,43 +118,30 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // 2) المسرح الأصلي الوحيد (مطابق تماماً لمكان #stage-canvas بالبكسل)
-        stageView = NativeStageView(this, state) {
-            stageView.invalidate()
-            val c = state.selectedClip()
-            if (c != null) {
-                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y})")
-            }
-        }.apply { visibility = View.INVISIBLE }
-        rootFrame.addView(stageView, FrameLayout.LayoutParams(1, 1))
-
-        // 3) التايملاين الأصلي 120Hz (مع تمديد وتقصير الأطراف)
+        // 2) التايملاين الأصلي 120Hz فقط (فوق .timeline-wrap ويختفي تلقائياً عند فتح النوافذ وجولة ?)
         timelineView = NativeTimelineView(
             context = this,
             state = state,
             onTouchStart = {
-                setEnginePlaying(false)
+                state.playing = false
                 evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
             },
             onScrub = { sec ->
-                setEnginePlaying(false)
-                stageView.invalidate()
+                state.playing = false
                 evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec)")
             },
             onSelectClip = { id ->
                 state.selectedId = id
-                stageView.invalidate()
                 val jsId = if (id != null) "'$id'" else "null"
                 evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
             },
             onClipChanged = { c ->
-                stageView.invalidate()
                 evalJs("window.XNativeBridge && window.XNativeBridge.onClipTiming('${c.id}', ${c.start}, ${c.dur}, ${c.offset})")
             }
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
-        // 4) إشعار x$ العائم فوق كل شيء بخط XMArabic
+        // 3) إشعار x$ العائم فوق كل شيء بخط Tajawal
         toastView = TextView(this).apply {
             setTextColor(Color.parseColor("#E2F8F3"))
             textSize = 12f
@@ -233,14 +202,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setEnginePlaying(play: Boolean) {
-        state.playing = play
-        if (play) {
-            lastNanos = 0L
-            Choreographer.getInstance().postFrameCallback(frameCb)
-        }
-    }
-
     private fun evalJs(js: String) {
         runOnUiThread {
             try { webView.evaluateJavascript(js, null) } catch (_: Exception) {}
@@ -256,20 +217,10 @@ class MainActivity : Activity() {
         fun showToast(msg: String) { showTopToast(msg) }
 
         @JavascriptInterface
-        fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
+        fun updatePlayhead(sec: Float) {
             runOnUiThread {
-                val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
-                val rh = rootFrame.height.takeIf { it > 0 } ?: return@runOnUiThread
-                val lp = stageView.layoutParams as FrameLayout.LayoutParams
-                val l = (nl * rw).toInt()
-                val t = (nt * rh).toInt()
-                val w = (nw * rw).toInt().coerceAtLeast(2)
-                val h = (nh * rh).toInt().coerceAtLeast(2)
-                if (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h) {
-                    lp.leftMargin = l; lp.topMargin = t; lp.width = w; lp.height = h
-                    stageView.layoutParams = lp
-                }
-                stageView.visibility = if (modalOpen) View.INVISIBLE else View.VISIBLE
+                state.time = sec.coerceIn(0f, state.duration)
+                timelineView.syncFromEngine()
             }
         }
 
@@ -296,15 +247,8 @@ class MainActivity : Activity() {
             if (modalOpen == open) return
             modalOpen = open
             runOnUiThread {
-                val vis = if (open) View.INVISIBLE else View.VISIBLE
-                stageView.visibility = vis
-                timelineView.visibility = vis
+                timelineView.visibility = if (open) View.INVISIBLE else View.VISIBLE
             }
-        }
-
-        @JavascriptInterface
-        fun setPlaying(play: Boolean) {
-            runOnUiThread { setEnginePlaying(play) }
         }
 
         @JavascriptInterface
@@ -316,7 +260,6 @@ class MainActivity : Activity() {
                     bitmapCache[clipId] = bmp
                     runOnUiThread {
                         state.clips.firstOrNull { it.id == clipId }?.bitmap = bmp
-                        stageView.invalidate()
                     }
                 } catch (_: Exception) {}
             }.start()
@@ -329,6 +272,7 @@ class MainActivity : Activity() {
                     val o = JSONObject(json)
                     state.ratioIdx = o.optInt("ratioIdx", 0)
                     state.duration = o.optDouble("duration", 20.0).toFloat().coerceAtLeast(5f)
+                    state.playing = o.optBoolean("playing", false)
                     if (!state.playing) state.time = o.optDouble("time", 0.0).toFloat()
                     state.selectedId = o.optString("selectedId", "").ifEmpty { null }
                     state.pxPerSec = o.optDouble("pxPerSec", 90.0).toFloat().coerceIn(30f, 260f)
@@ -384,7 +328,6 @@ class MainActivity : Activity() {
                         )
                     }
 
-                    stageView.invalidate()
                     timelineView.invalidate()
                 } catch (_: Exception) {}
             }
@@ -393,7 +336,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun startExport(fps: Int, shortSide: Int, bitrate: Int) {
             runOnUiThread {
-                setEnginePlaying(false)
+                state.playing = false
                 val eng = NativeExportEngine(this@MainActivity)
                 exporter = eng
                 eng.exportMp4(
@@ -450,62 +393,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        setEnginePlaying(false)
-    }
-}
-
-// يملأ بالضبط نفس حدود #stage-canvas بدون تصغير إضافي وبحواف دائرية 12dp
-class NativeStageView(
-    context: Context,
-    private val state: ProjectState,
-    private val onTransform: () -> Unit
-) : View(context) {
-
-    private val dp = resources.displayMetrics.density
-    private var lastX = 0f
-    private var lastY = 0f
-    private val clipPath = Path()
-    private val rect = RectF()
-    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = Color.parseColor("#382DD4BF")
-        strokeWidth = 1.2f * dp
-    }
-
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        val c = state.selectedClip() ?: return super.onTouchEvent(e)
-        if (c.type == ClipType.AUDIO) return super.onTouchEvent(e)
-        val w = width.toFloat().coerceAtLeast(1f)
-        val h = height.toFloat().coerceAtLeast(1f)
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; return true }
-            MotionEvent.ACTION_MOVE -> {
-                c.x = (c.x + (e.x - lastX) / w).coerceIn(-0.5f, 1.5f)
-                c.y = (c.y + (e.y - lastY) / h).coerceIn(-0.5f, 1.5f)
-                lastX = e.x; lastY = e.y
-                onTransform()
-                return true
-            }
-        }
-        return super.onTouchEvent(e)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w < 2f || h < 2f) return
-        val radius = 12f * dp
-        rect.set(0f, 0f, w, h)
-
-        clipPath.reset()
-        clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
-
-        canvas.save()
-        canvas.clipPath(clipPath)
-        StageRenderer.render(canvas, width, height, state, state.time, forExport = false)
-        canvas.restore()
-
-        canvas.drawRoundRect(rect, radius, radius, framePaint)
+        state.playing = false
+        evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
     }
 }
