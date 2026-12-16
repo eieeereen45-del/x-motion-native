@@ -1,0 +1,2146 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<script src="x-cors-safe.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>x$</title>
+<script src="libs/lucide.min.js"></script>
+<style>
+@font-face {
+    font-family: 'AppFont';
+    src: url('libs/Cairo.ttf') format('truetype');
+    font-weight: 400 900;
+    font-display: swap;
+}
+:root {
+    --bg: #09090D;
+    --panel: #13131A;
+    --panel-2: #1C1C26;
+    --border: rgba(255,255,255,0.08);
+    --accent: #FF4D4D;
+    --accent-2: #00FFA3;
+    --gold: #FACC15;
+    --text: #F4F4F8;
+    --soft: #8E92A4;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'AppFont', system-ui, sans-serif; user-select: none; -webkit-tap-highlight-color: transparent; outline: none; }
+input, textarea { user-select: text; -webkit-user-select: text; }
+html, body { width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); }
+
+.app { display: flex; width: 100vw; height: 100vh; direction: ltr; }
+
+/* الشريط الجانبي الأيسر */
+.left-bar {
+    width: 48px; background: var(--panel); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 6px 0; z-index: 20; flex-shrink: 0; overflow-y: auto;
+}
+.lb-group { display: flex; flex-direction: column; gap: 3px; align-items: center; }
+.ico-btn {
+    width: 34px; height: 32px; border-radius: 9px; border: none;
+    background: transparent; color: var(--soft); cursor: pointer;
+    display: flex; align-items: center; justify-content: center; transition: 0.15s;
+}
+.ico-btn:active { transform: scale(0.9); background: var(--panel-2); color: #fff; }
+.ico-btn.active { background: rgba(255,77,77,0.18); color: var(--accent); }
+.ico-btn svg { width: 18px; height: 18px; stroke-width: 2.1; }
+.brand-badge { font-size: 14px; font-weight: 900; color: var(--accent-2); letter-spacing: -0.5px; padding: 2px 0; }
+
+/* المنطقة الرئيسية */
+.main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+.top-workspace { flex: 1; display: flex; min-height: 0; background: #060609; transition: flex 0.2s; }
+.main-area.tl-expanded .top-workspace { flex: 0.35; }
+
+/* مسرح المعاينة */
+.stage-wrap {
+    flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; padding: 8px;
+}
+#stage-canvas {
+    background: #000; box-shadow: 0 8px 28px rgba(0,0,0,0.75);
+    border: 1px solid rgba(255,255,255,0.1); max-width: 100%; max-height: 100%; width: auto; height: auto;
+    touch-action: none;
+}
+.stage-hud { position: absolute; top: 8px; left: 10px; display: flex; gap: 6px; pointer-events: none; }
+.hud-pill {
+    background: rgba(19,19,26,0.85); border: 1px solid var(--border);
+    padding: 3px 9px; border-radius: 99px; font-size: 10px; font-weight: 800; color: var(--soft);
+}
+
+/* اللوحة اليمنى */
+.right-panel {
+    width: 246px; background: var(--panel); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; flex-shrink: 0; position: relative;
+}
+.rp-header {
+    height: 40px; padding: 0 10px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+}
+.rp-export-btn {
+    height: 28px; padding: 0 11px; border-radius: 8px; border: none;
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 900;
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+}
+.rp-export-btn:active { transform: scale(0.94); }
+.rp-export-btn svg { width: 13px; height: 13px; }
+.rp-zoom-grp { display: flex; gap: 4px; }
+
+/* عجلة KineMaster */
+.km-wheel-view {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 6px 12px 12px;
+}
+.km-wheel {
+    position: relative; width: 132px; height: 132px; border-radius: 50%; margin: auto 0;
+    background: radial-gradient(circle, #1E1E29 0%, #121219 72%);
+    border: 1.5px solid rgba(255,255,255,0.1);
+    box-shadow: 0 10px 26px rgba(0,0,0,0.55);
+}
+.w-btn {
+    position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; background: transparent; border: none; color: #E2E8F0; cursor: pointer;
+    font-size: 10px; font-weight: 800; width: 48px; height: 42px; border-radius: 11px;
+}
+.w-btn { touch-action: manipulation; }
+.w-btn:active { background: rgba(255,255,255,0.12); }
+.w-btn:active svg { transform: scale(0.92); }
+.w-btn svg { width: 20px; height: 20px; }
+.w-top { top: 4px; left: 50%; transform: translateX(-50%); }
+.w-right { right: 4px; top: 50%; transform: translateY(-50%); }
+.w-bot { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.w-left { left: 4px; top: 50%; transform: translateY(-50%); }
+.w-center {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 48px; height: 48px; border-radius: 50%; border: none;
+    background: rgba(0,255,163,0.16); color: var(--accent-2); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 0 4px #13131A; border: 1.5px solid rgba(0,255,163,0.45);
+}
+.w-center:active { transform: translate(-50%, -50%) scale(0.92); }
+.w-center svg { width: 20px; height: 20px; }
+
+.wheel-footer { width: 100%; display: flex; justify-content: flex-end; align-items: center; padding: 8px 6px 4px; }
+.wf-play-btn {
+    flex: 1; height: 36px; border-radius: 10px; border: none;
+    background: var(--accent-2); color: #09090D; font-size: 12px; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+}
+.wf-play-btn:active { transform: scale(0.96); }
+.wf-play-btn svg { width: 16px; height: 16px; }
+
+/* لوحة الخصائص عند تحديد قطعة */
+.inspector-view {
+    flex: 1; display: none; flex-direction: column; overflow-y: auto; padding: 8px 10px; gap: 7px; direction: rtl;
+}
+.inspector-view.show { display: flex; }
+.insp-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+.insp-title { font-size: 12px; font-weight: 900; color: var(--gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.insp-fx-btn {
+    width: 100%; height: 34px; border-radius: 10px; border: 1.5px solid rgba(0,255,163,0.45);
+    background: rgba(0,255,163,0.12); color: var(--accent-2); font-size: 11px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+}
+.insp-fx-btn svg { width: 15px; height: 15px; }
+.insp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.insp-act {
+    height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text); font-size: 10px; font-weight: 800; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 4px;
+}
+.insp-act svg { width: 12px; height: 12px; }
+.insp-act.del { color: #F87171; border-color: rgba(248,113,113,0.25); }
+.prop-row { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 800; color: var(--soft); }
+.prop-row label { width: 40px; flex-shrink: 0; }
+.prop-row input[type="range"] { flex: 1; accent-color: var(--accent-2); }
+.prop-row span { width: 34px; text-align: left; font-variant-numeric: tabular-nums; color: var(--text); }
+.color-swatches { display: flex; gap: 5px; flex-wrap: wrap; }
+.c-dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.c-dot.on { border-color: #fff; transform: scale(1.12); }
+
+/* التايملاين السفلي */
+.timeline-wrap {
+    height: 44%; min-height: 140px; background: #0D0D13; border-top: 1px solid var(--border);
+    position: relative; display: flex; flex-direction: column; transition: height 0.2s;
+}
+.main-area.tl-expanded .timeline-wrap { height: 66%; }
+
+/* شريط الزمن فوق الخط الأحمر بين العرض والطبقات */
+.tl-ruler-bar {
+    height: 28px; background: #14141D; border-bottom: 1px solid var(--border);
+    position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+}
+.tl-time-badge {
+    background: var(--accent); color: #fff; font-size: 11px; font-weight: 900;
+    padding: 2px 10px; border-radius: 99px; font-variant-numeric: tabular-nums;
+    z-index: 35; box-shadow: 0 2px 8px rgba(255,77,77,0.45);
+}
+
+.tl-scroll {
+    flex: 1; overflow-x: auto; overflow-y: auto; position: relative;
+    -webkit-overflow-scrolling: touch;
+}
+.tl-content {
+    position: relative; min-height: 100%; padding-top: 20px; padding-bottom: 18px;
+}
+.tl-ticks {
+    position: absolute; top: 0; height: 16px; pointer-events: none;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.tl-tick {
+    position: absolute; top: 0; height: 16px; border-left: 1px solid rgba(255,255,255,0.18);
+    font-size: 9px; color: var(--soft); padding-left: 3px; font-variant-numeric: tabular-nums;
+}
+.tl-track {
+    height: 36px; margin-bottom: 5px; position: relative;
+    background: rgba(255,255,255,0.025); border-radius: 6px;
+}
+.tl-clip {
+    position: absolute; top: 2px; bottom: 2px; border-radius: 6px;
+    background: #2563EB; border: 1.5px solid rgba(255,255,255,0.18);
+    display: flex; align-items: center; padding: 0 12px; gap: 5px;
+    font-size: 11px; font-weight: 800; color: #fff; cursor: grab;
+    overflow: hidden; white-space: nowrap; touch-action: none;
+}
+.tl-clip.type-text { background: #7C3AED; }
+.tl-clip.type-shape { background: #0D9488; }
+.tl-clip.type-audio { background: #059669; }
+.tl-clip.has-code::after {
+    content: '</>'; font-size: 9px; font-weight: 900; background: #09090D; color: var(--accent-2);
+    padding: 1px 4px; border-radius: 4px; margin-left: auto;
+}
+.tl-clip.selected {
+    border: 2.5px solid var(--gold); box-shadow: 0 0 0 2px rgba(250,204,21,0.28); z-index: 6;
+}
+.trim-h {
+    position: absolute; top: 0; bottom: 0; width: 14px; background: var(--gold);
+    display: none; cursor: ew-resize; z-index: 12; touch-action: none;
+}
+.tl-clip.selected .trim-h { display: block; }
+.trim-h.l { left: 0; border-radius: 4px 0 0 4px; }
+.trim-h.r { right: 0; border-radius: 0 4px 4px 0; }
+
+/* الخط الأحمر الثابت في المنتصف تحت شريط الزمن مباشرة */
+.playhead {
+    position: absolute; top: 28px; bottom: 0; left: 50%; width: 2px;
+    background: var(--accent); z-index: 30; pointer-events: none;
+    box-shadow: 0 0 8px rgba(255,77,77,0.7);
+}
+
+/* النوافذ المخصصة بالكامل (بدون أي واجهة أندرويد افتراضية) */
+.modal {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.76); z-index: 900;
+    display: none; align-items: center; justify-content: center; padding: 14px; direction: rtl;
+}
+.modal.open { display: flex; }
+.modal-box {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+    width: 100%; max-width: 520px; max-height: 92vh; display: flex; flex-direction: column;
+    overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,0.85);
+}
+.modal-h {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel-2);
+}
+.modal-h strong { font-size: 13px; color: var(--accent-2); display: flex; align-items: center; gap: 6px; }
+.modal-body { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.m-input {
+    width: 100%; height: 42px; background: #0A0A10; color: var(--text);
+    border: 1.5px solid var(--border); border-radius: 10px; padding: 0 12px;
+    font-size: 13px; font-weight: 700;
+}
+.m-input:focus { border-color: var(--accent-2); }
+.preset-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.p-chip {
+    padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); font-size: 11px; font-weight: 800;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+}
+.code-area {
+    width: 100%; height: 145px; background: #07070B; color: #A7F3D0;
+    border: 1px solid rgba(0,255,163,0.28); border-radius: 10px; padding: 10px;
+    font-family: monospace; font-size: 12px; direction: ltr; text-align: left; resize: none;
+}
+.code-err { font-size: 11px; color: #F87171; font-family: monospace; direction: ltr; display: none; }
+.modal-f { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--border); }
+.btn {
+    height: 36px; padding: 0 16px; border-radius: 10px; border: none; font-size: 12px; font-weight: 900;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.btn.primary { background: var(--accent-2); color: #09090D; }
+.btn.sec { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+
+#toast {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%) translateY(-20px);
+    background: var(--accent-2); color: #09090D; padding: 6px 16px; border-radius: 99px;
+    font-size: 12px; font-weight: 900; z-index: 9999; opacity: 0; pointer-events: none; transition: 0.2s;
+}
+#toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+  </head>
+<body>
+<script src="x-splash-16x9.js"></script>
+<div id="toast"></div>
+<input type="file" id="file-media" accept="image/*,video/*" style="display:none">
+<input type="file" id="file-layer" accept="image/*,video/*" style="display:none">
+<input type="file" id="file-audio" accept="audio/*" style="display:none">
+<input type="file" id="file-font" accept=".ttf,.otf,.woff,.woff2" style="display:none">
+
+<div class="app">
+    <div class="left-bar">
+        <div class="lb-group">
+            <div class="brand-badge">x$</div>
+            <button class="ico-btn" id="btn-undo" title="تراجع"><i data-lucide="undo-2"></i></button>
+            <button class="ico-btn" id="btn-redo" title="إعادة"><i data-lucide="redo-2"></i></button>
+            <button class="ico-btn" id="btn-copy-id" title="نسخ معرف القطعة" style="color:var(--gold);"><i data-lucide="clipboard-copy"></i></button>
+            <button class="ico-btn" id="btn-select-all" title="تحديد متعدد"><i data-lucide="check-square"></i></button>
+        </div>
+        <div class="lb-group">
+            <button class="ico-btn" id="btn-key-scripts" title="مفتاح السكريبتات الجماعية" style="color:var(--gold);"><i data-lucide="key"></i></button>
+            <button class="ico-btn" id="btn-logo-split" title="عزل الشعار إلى طبقات" style="color:var(--accent-2);"><i data-lucide="scan"></i></button>
+            <button class="ico-btn" id="btn-ratio" title="نسبة العرض"><i data-lucide="ratio"></i></button>
+            <button class="ico-btn" id="btn-snap" title="التقاط إطار PNG"><i data-lucide="camera"></i></button>
+            <button class="ico-btn" id="btn-save-proj" title="حفظ المشروع"><i data-lucide="save"></i></button>
+            <button class="ico-btn" id="btn-expand-tl" title="توسيع التايملاين"><i data-lucide="chevrons-up"></i></button>
+        </div>
+    </div>
+
+    <div class="main-area" id="main-area">
+        <div class="top-workspace">
+            <div class="stage-wrap">
+                <canvas id="stage-canvas" width="960" height="540"></canvas>
+                <div class="stage-hud"><span class="hud-pill" id="hud-ratio">16:9</span></div>
+            </div>
+
+            <div class="right-panel">
+                <!-- أعلى اليمين: زر التصدير + تكبير/تصغير التايملاين -->
+                <div class="rp-header">
+                    <div class="rp-zoom-grp">
+                        <button class="ico-btn" id="btn-zout" style="width:28px;height:28px"><i data-lucide="zoom-out"></i></button>
+                        <button class="ico-btn" id="btn-zin" style="width:28px;height:28px"><i data-lucide="zoom-in"></i></button>
+                    </div>
+                    <button class="rp-export-btn" id="btn-export" title="تصدير" style="width:34px;height:30px;padding:0;justify-content:center;"><i data-lucide="download" style="width:16px;height:16px;"></i></button>
+                </div>
+
+                <!-- عجلة الأدوات + زر التشغيل والتوقيف في الأسفل -->
+                <div class="km-wheel-view" id="wheel-view">
+                    <div class="km-wheel">
+                        <button class="w-btn w-top" id="w-media" title="وسائط"><i data-lucide="image-plus"></i></button>
+                        <button class="w-btn w-right" id="w-audio" title="صوت"><i data-lucide="music"></i></button>
+                        <button class="w-btn w-bot" id="w-shape" title="طبقة (صورة/فيديو)"><i data-lucide="layers"></i></button>
+                        <button class="w-btn w-left" id="w-text" title="نص"><i data-lucide="type"></i></button>
+                        <button class="w-center" id="w-quick-fx" title="مكتبة الأكواد"><i data-lucide="code-2"></i></button>
+                    </div>
+                    <div class="wheel-footer">
+                        <button class="wf-play-btn" id="btn-play-main" title="تشغيل / إيقاف" style="width:42px;height:36px;flex:none;margin:0;border-radius:11px;"><i data-lucide="play" style="width:20px;height:20px;"></i></button>
+                    </div>
+                </div>
+
+                <!-- لوحة الخصائص عند تحديد قطعة -->
+                <div class="inspector-view" id="insp-view">
+                    <div class="insp-head">
+                        <span class="insp-title" id="insp-name">قطعة</span>
+                        <button class="ico-btn" id="insp-close" style="width:26px;height:26px"><i data-lucide="check"></i></button>
+                    </div>
+                    <button class="insp-fx-btn" id="btn-open-code"><i data-lucide="code-2"></i><span>كود التأثير الخاص (FX)</span></button>
+                    <div class="insp-grid">
+                        <button class="insp-act" id="act-split"><i data-lucide="scissors"></i><span>قص</span></button>
+                        <button class="insp-act" id="act-dup"><i data-lucide="copy"></i><span>نسخ</span></button>
+                        <button class="insp-act del" id="act-del"><i data-lucide="trash-2"></i><span>حذف</span></button>
+                    </div>
+                    <div class="prop-row" id="row-scale"><label>الحجم</label><input type="range" id="p-scale" min="0.1" max="4" step="0.02"><span id="v-scale">1.0</span></div>
+                    <div class="prop-row" id="row-rot"><label>الدوران</label><input type="range" id="p-rot" min="-180" max="180" step="1"><span id="v-rot">0°</span></div>
+                    <div class="prop-row" id="row-op"><label>الشفافية</label><input type="range" id="p-op" min="0" max="1" step="0.02"><span id="v-op">100%</span></div>
+                    <div class="prop-row" id="row-vol" style="display:none"><label>الصوت</label><input type="range" id="p-vol" min="0" max="1" step="0.05"><span id="v-vol">100%</span></div>
+                    <div id="row-font" style="display:none">
+                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                            <span style="font-size:10px;color:var(--soft);font-weight:800">الخط</span>
+                            <button type="button" id="btn-add-font" style="height:22px;padding:0 8px;border-radius:6px;border:1px solid rgba(0,255,163,0.4);background:rgba(0,255,163,0.12);color:var(--accent-2);font-size:10px;font-weight:800;cursor:pointer;">+ خط من الجهاز</button>
+                        </div>
+                        <div id="font-list" style="display:flex;gap:5px;overflow-x:auto;padding-bottom:3px;"></div>
+                    </div>
+                    <div id="row-color" style="display:none">
+                        <div style="font-size:10px;color:var(--soft);margin-bottom:4px;font-weight:800">اللون</div>
+                        <div class="color-swatches" id="color-swatches"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- التايملاين + شريط الزمن فوق الخط الأحمر -->
+        <div class="timeline-wrap">
+            <div class="tl-ruler-bar">
+                <div class="tl-time-badge" id="hud-time">00:00.00</div>
+            </div>
+            <div class="playhead"></div>
+            <div class="tl-scroll" id="tl-scroll">
+                <div class="tl-content" id="tl-content"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- نافذة إدخال مخصصة (بديلة عن واجهة أندرويد الافتراضية) -->
+<div class="modal" id="input-modal">
+    <div class="modal-box" style="max-width:380px">
+        <div class="modal-h">
+            <strong id="input-modal-title">إدخال</strong>
+            <button class="ico-btn" id="input-modal-close" style="width:28px;height:28px"><i data-lucide="x"></i></button>
+        </div>
+        <div class="modal-body">
+            <input type="text" class="m-input" id="input-modal-field" placeholder="">
+        </div>
+        <div class="modal-f">
+            <button class="btn sec" id="input-modal-cancel">إلغاء</button>
+            <button class="btn primary" id="input-modal-ok">موافق</button>
+        </div>
+    </div>
+</div>
+
+<!-- نافذة محرر الكود البرمجي للقطعة -->
+<div class="modal" id="code-modal">
+    <div class="modal-box">
+        <div class="modal-h">
+            <strong><i data-lucide="code-2" style="width:16px;height:16px"></i> كود التأثير البرمجي للقطعة</strong>
+            <button class="ico-btn" id="code-close" style="width:28px;height:28px"><i data-lucide="x"></i></button>
+        </div>
+        <div class="modal-body">
+            <div style="font-size:11px;color:var(--soft)">المتغيرات: <code>t</code> (الزمن)، <code>p</code> (0..1)، <code>d</code> (المدة)، <code>s.x, s.y, s.scale, s.rot, s.opacity, s.blur</code></div>
+            <div class="preset-chips" id="preset-chips"></div>
+            <textarea class="code-area" id="code-input" spellcheck="false" placeholder="// مثال: حركة طفو
+s.y += Math.sin(t * 4) * 28;"></textarea>
+            <div class="code-err" id="code-err"></div>
+        </div>
+        <div class="modal-f">
+            <button class="btn sec" id="code-clear">مسح</button>
+            <button class="btn sec" id="code-save-preset">حفظ كقالب</button>
+            <button class="btn primary" id="code-apply">تطبيق</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const RATIOS = [{ label: '16:9', w: 960, h: 540 }, { label: '9:16', w: 540, h: 960 }, { label: '1:1', w: 720, h: 720 }];
+const COLORS = ['#FFFFFF', '#00FFA3', '#FF4D4D', '#FACC15', '#38BDF8', '#A855F7', '#F97316', '#000000'];
+const BUILTIN_PRESETS = [
+    { name: 'طفو ناعم', code: 's.y += Math.sin(t * 4) * 26;\ns.rot += Math.cos(t * 2) * 5;' },
+    { name: 'دخول ارتدادي', code: 'const k = Math.min(1, t / 0.6);\nconst b = 1 - Math.pow(1 - k, 3) * Math.cos(k * Math.PI * 2.5);\ns.scale *= b;\ns.opacity *= Math.min(1, t / 0.2);' },
+    { name: 'نبض إيقاعي', code: 's.scale *= 1 + Math.sin(t * 8) * 0.12;' },
+    { name: 'اهتزاز سريع', code: 's.x += (Math.random() - 0.5) * 14;\ns.y += (Math.random() - 0.5) * 14;' },
+    { name: 'دوران مستمر', code: 's.rot += t * 90;' },
+    { name: 'دخول من اليمين', code: 'const e = 1 - Math.pow(1 - Math.min(1, t / 0.5), 3);\ns.x += (1 - e) * 350;\ns.opacity *= e;' }
+];
+
+const S = {
+    ratioIdx: 0, clips: [], selectedId: null, time: 0, duration: 20, pxPerSec: 60,
+    playing: false, lastTs: 0, undo: [], redo: [],
+    customPresets: JSON.parse(localStorage.getItem('x_presets') || '[]'),
+    fonts: JSON.parse(localStorage.getItem('x_fonts') || '[]')
+};
+
+let canvas = document.getElementById('stage-canvas');
+let ctx = canvas.getContext('2d');
+const tlScroll = document.getElementById('tl-scroll');
+const tlContent = document.getElementById('tl-content');
+
+function uid() { return 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6); }
+function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(window._tt); window._tt = setTimeout(() => t.classList.remove('on'), 2200);
+}
+function fmtTime(sec) {
+    const s = Math.max(0, sec), m = Math.floor(s / 60), r = (s - m * 60).toFixed(2).padStart(5, '0');
+    return String(m).padStart(2, '0') + ':' + r;
+}
+
+// نافذة إدخال مخصصة بالكامل داخل التطبيق
+function customPrompt(title, defaultVal = '', placeholder = '') {
+    return new Promise(resolve => {
+        const mod = document.getElementById('input-modal');
+        const inp = document.getElementById('input-modal-field');
+        document.getElementById('input-modal-title').textContent = title;
+        inp.value = defaultVal; inp.placeholder = placeholder;
+        mod.classList.add('open');
+        setTimeout(() => { inp.focus(); inp.select(); }, 60);
+        const done = (val) => { mod.classList.remove('open'); resolve(val); };
+        document.getElementById('input-modal-ok').onclick = () => done(inp.value.trim());
+        document.getElementById('input-modal-cancel').onclick = () => done(null);
+        document.getElementById('input-modal-close').onclick = () => done(null);
+        inp.onkeydown = (e) => { if (e.key === 'Enter') done(inp.value.trim()); };
+    });
+}
+
+function pushUndo() {
+    const snap = JSON.stringify(S.clips.map(c => ({ ...c, _el: undefined, _fn: undefined })));
+    S.undo.push(snap);
+    if (S.undo.length > 30) S.undo.shift();
+    S.redo = [];
+}
+
+function restoreSnap(snap) {
+    const arr = JSON.parse(snap);
+    const oldMap = new Map(S.clips.map(c => [c.id, c._el]));
+    S.clips = arr.map(c => { c._el = oldMap.get(c.id) || null; compileClipCode(c); return c; });
+    S.selectedId = null;
+    updateInspector(); renderTimeline();
+}
+
+function compileClipCode(clip) {
+    if (!clip.code || !clip.code.trim()) { clip._fn = null; return null; }
+    try { clip._fn = new Function('t', 'p', 'd', 's', 'ctx', 'W', 'H', clip.code); return null; }
+    catch (e) { clip._fn = null; return e.message; }
+}
+
+function getSelected() { return S.clips.find(c => c.id === S.selectedId) || null; }
+function selectClip(id) { S.selectedId = id; updateInspector(); renderTimeline(); }
+
+function updateInspector() {
+    const c = getSelected();
+    const wheel = document.getElementById('wheel-view');
+    const insp = document.getElementById('insp-view');
+    if (!c) { wheel.style.display = 'flex'; insp.classList.remove('show'); return; }
+    wheel.style.display = 'none'; insp.classList.add('show');
+    document.getElementById('insp-name').textContent = c.name;
+
+    const isAudio = c.type === 'audio';
+    document.getElementById('row-scale').style.display = isAudio ? 'none' : 'flex';
+    document.getElementById('row-rot').style.display = isAudio ? 'none' : 'flex';
+    document.getElementById('row-op').style.display = isAudio ? 'none' : 'flex';
+    document.getElementById('row-vol').style.display = (isAudio || c.type === 'video') ? 'flex' : 'none';
+
+    if (!isAudio) {
+        document.getElementById('p-scale').value = c.scale;
+        document.getElementById('v-scale').textContent = Number(c.scale).toFixed(2);
+        document.getElementById('p-rot').value = c.rot;
+        document.getElementById('v-rot').textContent = Math.round(c.rot) + '°';
+        document.getElementById('p-op').value = c.opacity;
+        document.getElementById('v-op').textContent = Math.round(c.opacity * 100) + '%';
+    }
+    if (isAudio || c.type === 'video') {
+        const v = c.volume !== undefined ? c.volume : 1;
+        document.getElementById('p-vol').value = v;
+        document.getElementById('v-vol').textContent = Math.round(v * 100) + '%';
+    }
+
+    const rowCol = document.getElementById('row-color');
+    if (c.type === 'text' || c.type === 'shape') {
+        rowCol.style.display = 'block';
+        const sw = document.getElementById('color-swatches');
+        sw.innerHTML = COLORS.map(col => `<div class="c-dot ${(c.color || '#FFFFFF') === col ? 'on' : ''}" data-col="${col}" style="background:${col}"></div>`).join('');
+        sw.querySelectorAll('.c-dot').forEach(d => {
+            d.onclick = () => { c.color = d.dataset.col; updateInspector(); };
+        });
+    } else rowCol.style.display = 'none';
+}
+
+function getHalfScrollWidth() { return Math.floor(tlScroll.clientWidth / 2); }
+
+function renderTimeline() {
+    const halfW = getHalfScrollWidth();
+    const maxEnd = Math.max(20, ...S.clips.map(c => c.start + c.dur + 6));
+    S.duration = maxEnd;
+    const totalW = Math.ceil(maxEnd * S.pxPerSec);
+    tlContent.style.width = (totalW + halfW * 2) + 'px';
+    tlContent.style.paddingLeft = halfW + 'px';
+    tlContent.style.paddingRight = halfW + 'px';
+
+    // علامات الثواني على المسطرة
+    let ticksHtml = `<div class="tl-ticks" style="left:${halfW}px;width:${totalW}px">`;
+    for (let sec = 0; sec <= Math.ceil(maxEnd); sec++) {
+        ticksHtml += `<div class="tl-tick" style="left:${sec * S.pxPerSec}px">${sec}s</div>`;
+    }
+    ticksHtml += `</div>`;
+
+    const maxTrack = Math.max(3, ...S.clips.map(c => c.track + 1));
+    let tracksHtml = '';
+    for (let tr = 0; tr <= maxTrack; tr++) {
+        const rowClips = S.clips.filter(c => c.track === tr);
+        tracksHtml += `<div class="tl-track" data-track="${tr}">` + rowClips.map(c => {
+            const left = c.start * S.pxPerSec;
+            const width = Math.max(26, c.dur * S.pxPerSec);
+            const cls = `tl-clip type-${c.type} ${c.id === S.selectedId ? 'selected' : ''} ${c.code ? 'has-code' : ''}`;
+            return `<div class="${cls}" data-id="${c.id}" style="left:${left}px;width:${width}px">
+                <div class="trim-h l" data-trim="l"></div>
+                <span>${c.name}</span>
+                <div class="trim-h r" data-trim="r"></div>
+            </div>`;
+        }).join('') + `</div>`;
+    }
+    tlContent.innerHTML = ticksHtml + tracksHtml;
+
+    tlContent.querySelectorAll('.tl-clip').forEach(el => {
+        const id = el.dataset.id;
+
+        // سحب القطعة أفقياً (تغيير الزمن) وعمودياً (تغيير المسار) بسلاسة
+        el.onpointerdown = (e) => {
+            if (e.target.classList.contains('trim-h')) return;
+            e.stopPropagation();
+            const clip = S.clips.find(x => x.id === id);
+            if (!clip) return;
+            const startX = e.clientX, startY = e.clientY;
+            const origStart = clip.start, origTrack = clip.track;
+            let moved = false;
+
+            const onMove = (ev) => {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                if (!moved && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+                    moved = true;
+                    pushUndo();
+                    selectClip(id);
+                }
+                if (!moved) return;
+                clip.start = Math.max(0, origStart + dx / S.pxPerSec);
+                const dTrack = Math.round(dy / 41);
+                clip.track = Math.max(0, origTrack + dTrack);
+                el.style.left = (clip.start * S.pxPerSec) + 'px';
+            };
+            const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                if (!moved) selectClip(id);
+                else renderTimeline();
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+        };
+
+        // مقابض القص الصفراء (Trim)
+        el.querySelectorAll('.trim-h').forEach(h => {
+            h.onpointerdown = (e) => {
+                e.stopPropagation();
+                const clip = S.clips.find(x => x.id === id);
+                if (!clip) return;
+                pushUndo();
+                const side = h.dataset.trim;
+                const startX = e.clientX;
+                const origStart = clip.start, origDur = clip.dur;
+                const onMove = (ev) => {
+                    const dt = (ev.clientX - startX) / S.pxPerSec;
+                    if (side === 'r') clip.dur = Math.max(0.25, origDur + dt);
+                    else {
+                        const ns = Math.max(0, Math.min(origStart + origDur - 0.25, origStart + dt));
+                        clip.dur = origDur - (ns - origStart);
+                        clip.start = ns;
+                    }
+                    renderTimeline();
+                };
+                const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+            };
+        });
+    });
+}
+
+let ignoreScroll = false;
+tlScroll.addEventListener('scroll', () => {
+    if (ignoreScroll) return;
+    S.time = Math.max(0, tlScroll.scrollLeft / S.pxPerSec);
+    document.getElementById('hud-time').textContent = fmtTime(S.time);
+    syncAudioElements();
+});
+
+function syncScrollToTime() {
+    ignoreScroll = true;
+    tlScroll.scrollLeft = S.time * S.pxPerSec;
+    document.getElementById('hud-time').textContent = fmtTime(S.time);
+    setTimeout(() => { ignoreScroll = false; }, 16);
+}
+
+// مزامنة الصوت مع التايملاين
+function syncAudioElements() {
+    for (const c of S.clips) {
+        if ((c.type === 'audio' || c.type === 'video') && c._el) {
+            const active = S.time >= c.start && S.time < c.start + c.dur;
+            c._el.volume = c.volume !== undefined ? c.volume : 1;
+            if (S.playing && active) {
+                const targetT = S.time - c.start;
+                if (Math.abs(c._el.currentTime - targetT) > 0.3) {
+                    try { c._el.currentTime = targetT; } catch (e) {}
+                }
+                if (c._el.paused) c._el.play().catch(() => {});
+            } else {
+                if (!c._el.paused) c._el.pause();
+            }
+        }
+    }
+}
+
+// حساب أبعاد القطعة على المسرح لرسم مربع التحديد ومقبض التكبير/التدوير
+function getFixedImgSize(c, W, H) {
+  const el = c && c._el;
+  if (c && c._baseW > 0 && c._baseH > 0) return { bw: c._baseW, bh: c._baseH };
+  const iw = el ? (el.naturalWidth || el.width || 0) : 0;
+  const ih = el ? (el.naturalHeight || el.height || 0) : 0;
+  if (iw > 0 && ih > 0) {
+    const fit = Math.min((W * 0.7) / iw, (H * 0.7) / ih, 1);
+    c._baseW = iw * fit;
+    c._baseH = ih * fit;
+    return { bw: c._baseW, bh: c._baseH };
+  }
+  return { bw: 300, bh: 300 };
+}
+function getClipHalfBox(c) {
+    const W = canvas.width, H = canvas.height;
+    let hw = 90, hh = 60;
+    if (c.type === 'image' && c._el) {
+const { bw, bh } = getFixedImgSize(c, W, H);
+hw = bw / 2; hh = bh / 2;
+} else if (c.type === 'video' && c._el) {
+        const vw = c._el.videoWidth || W, vh = c._el.videoHeight || H;
+        const fit = Math.min(W / vw, H / vh);
+        hw = (vw * fit) / 2; hh = (vh * fit) / 2;
+    } else if (c.type === 'text') {
+        hw = Math.max(80, (c.text || '').length * 16); hh = 38;
+    } else if (c.type === 'shape') { hw = 80; hh = 80; }
+    return { hw: hw * c.scale, hh: hh * c.scale };
+}
+
+function getResizeHandlePos(c) {
+    const { hw, hh } = getClipHalfBox(c);
+    const rad = (c.rot * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    return { x: c.x + hw * cos - hh * sin, y: c.y + hw * sin + hh * cos };
+}
+
+// التحكم المباشر على المسرح: سحب للتحريك + سحب المقبض السفلي للتكبير والتدوير
+let stageMode = null; // 'move' | 'transform'
+let dragInfo = {};
+canvas.addEventListener('pointerdown', (e) => {
+    const c = getSelected();
+    if (!c || c.type === 'audio') return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const handle = getResizeHandlePos(c);
+    const distToHandle = Math.hypot(mx - handle.x, my - handle.y);
+
+    pushUndo();
+    if (distToHandle < 34) {
+        stageMode = 'transform';
+        dragInfo = {
+            baseDist: Math.max(10, Math.hypot(mx - c.x, my - c.y)),
+            baseAngle: Math.atan2(my - c.y, mx - c.x),
+            origScale: c.scale, origRot: c.rot
+        };
+    } else {
+        stageMode = 'move';
+        dragInfo = { mx, my, cx: c.x, cy: c.y };
+    }
+});
+
+window.addEventListener('pointermove', (e) => {
+    if (!stageMode) return;
+    const c = getSelected(); if (!c) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+    if (stageMode === 'move') {
+        let nx = dragInfo.cx + (mx - dragInfo.mx);
+        let ny = dragInfo.cy + (my - dragInfo.my);
+        if (Math.abs(nx - canvas.width / 2) < 16) nx = canvas.width / 2;
+        if (Math.abs(ny - canvas.height / 2) < 16) ny = canvas.height / 2;
+        c.x = nx; c.y = ny;
+    } else if (stageMode === 'transform') {
+        const curDist = Math.max(10, Math.hypot(mx - c.x, my - c.y));
+        const curAngle = Math.atan2(my - c.y, mx - c.x);
+        c.scale = Math.max(0.1, Math.min(4, dragInfo.origScale * (curDist / dragInfo.baseDist)));
+        c.rot = dragInfo.origRot + ((curAngle - dragInfo.baseAngle) * 180) / Math.PI;
+        updateInspector();
+    }
+});
+window.addEventListener('pointerup', () => { stageMode = null; });
+
+// محرك الرندر 60fps
+function drawFrame(ts) {
+    if (S.playing) {
+        const dt = S.lastTs ? Math.min(0.1, (ts - S.lastTs) / 1000) : 0;
+        S.time += dt;
+        if (S.time >= S.duration) { S.time = 0; S.playing = false; updatePlayIcon(); }
+        syncScrollToTime();
+        syncAudioElements();
+    }
+    S.lastTs = ts;
+
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, W, H);
+
+    const activeClips = S.clips
+        .filter(c => S.time >= c.start && S.time <= c.start + c.dur)
+        .sort((a, b) => S.clips.indexOf(a) - S.clips.indexOf(b));
+
+    for (const c of activeClips) {
+        if (c.type === 'audio') continue;
+        const localT = S.time - c.start;
+        const prog = Math.max(0, Math.min(1, localT / Math.max(0.001, c.dur)));
+        const st = { x: c.x, y: c.y, scale: c.scale, rot: c.rot, opacity: (window._seeThrough && c._overlapped) ? c.opacity * 0.4 : c.opacity, blur: 0 };
+
+        if (c._fn) { try { c._fn(localT, prog, c.dur, st, ctx, W, H); } catch (e) {} }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, st.opacity));
+        if (st.blur > 0) ctx.filter = `blur(${st.blur}px)`;
+        ctx.translate(st.x, st.y);
+        ctx.rotate((st.rot * Math.PI) / 180);
+        ctx.scale(st.scale, st.scale);
+
+        if (c.type === 'image' && c._el) {
+const { bw, bh } = getFixedImgSize(c, W, H);
+ctx.drawImage(c._el, -bw / 2, -bh / 2, bw, bh);
+} else if (c.type === 'video' && c._el) {
+            if (!S.playing && Math.abs(c._el.currentTime - localT) > 0.2) {
+                try { c._el.currentTime = localT; } catch (e) {}
+            }
+            const vw = c._el.videoWidth || W, vh = c._el.videoHeight || H;
+            const fit = Math.min(W / vw, H / vh);
+            ctx.drawImage(c._el, -(vw * fit) / 2, -(vh * fit) / 2, vw * fit, vh * fit);
+        } else if (c.type === 'text') {
+            ctx.font = `900 54px "${c.font || 'AppFont'}", AppFont, sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = st.color || c.color || '#FFFFFF';
+            ctx.fillText(st.text !== undefined ? st.text : (c.text || 'نص'), 0, 0);
+        } else if (c.type === 'shape') {
+            ctx.fillStyle = st.color || c.color || '#00FFA3';
+            ctx.beginPath(); ctx.roundRect(-80, -80, 160, 160, 24); ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    // رسم إطار التحديد ومقبض التكبير/التدوير على القطعة المحددة (أثناء التوقف)
+    const sel = getSelected();
+    if (sel && sel.type !== 'audio' && !S.playing && S.time >= sel.start && S.time <= sel.start + sel.dur) {
+        const { hw, hh } = getClipHalfBox(sel);
+        ctx.save();
+        ctx.translate(sel.x, sel.y);
+        ctx.rotate((sel.rot * Math.PI) / 180);
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 5]);
+        ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
+        ctx.setLineDash([]);
+        // مقبض التكبير والتدوير في الزاوية السفلية اليمنى
+        ctx.fillStyle = '#00FFA3';
+        ctx.beginPath(); ctx.arc(hw, hh, 13, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#09090D'; ctx.lineWidth = 2.5; ctx.stroke();
+        ctx.restore();
+    }
+
+    // خطوط المحاذاة المغناطيسية
+    if (stageMode === 'move' && sel) {
+        ctx.save(); ctx.strokeStyle = 'rgba(0,255,163,0.7)'; ctx.lineWidth = 1.5;
+        if (Math.abs(sel.x - W / 2) < 2) { ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke(); }
+        if (Math.abs(sel.y - H / 2) < 2) { ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke(); }
+        ctx.restore();
+    }
+
+    requestAnimationFrame(drawFrame);
+}
+
+function updatePlayIcon() {
+    const btn = document.getElementById('btn-play-main');
+    btn.innerHTML = `<i data-lucide="${S.playing ? 'pause' : 'play'}" style="width:20px;height:20px;"></i>`;
+    if (window.lucide) lucide.createIcons();
+    syncAudioElements();
+}
+
+document.getElementById('btn-play-main').onclick = () => { S.playing = !S.playing; updatePlayIcon(); };
+document.getElementById('w-media').onclick = () => document.getElementById('file-media').click();
+document.getElementById('w-audio').onclick = () => document.getElementById('file-audio').click();
+document.getElementById('w-quick-fx').onclick = () => {
+    if (!S.selectedId) { toast('حدد قطعة من التايملاين أولاً'); return; }
+    document.getElementById('btn-open-code').click();
+};
+
+document.getElementById('file-media').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f);
+    pushUndo();
+    if (f.type.startsWith('video/')) {
+        const v = document.createElement('video');
+        v.src = url; v.playsInline = true; v.preload = 'auto';
+        v.onloadedmetadata = () => {
+            const t0 = S.clips.filter(x => x.track === 0); const nextStart = t0.length ? Math.max(...t0.map(x => x.start + x.dur)) : S.time;
+            const c = { id: uid(), type: 'video', name: f.name.slice(0, 14), track: 0, start: nextStart, dur: Math.min(60, v.duration || 5), x: canvas.width / 2, y: canvas.height / 2, scale: 1, rot: 0, opacity: 1, volume: 1, code: '', _el: v };
+            S.clips.push(c); selectClip(c.id); toast('تمت إضافة الفيديو');
+        };
+    } else {
+        const img = new Image(); img.src = url;
+        img.onload = () => {
+            const t0 = S.clips.filter(x => x.track === 0); const nextStart = t0.length ? Math.max(...t0.map(x => x.start + x.dur)) : S.time;
+            const c = { id: uid(), type: 'image', name: f.name.slice(0, 14), track: 0, start: nextStart, dur: 5, x: canvas.width / 2, y: canvas.height / 2, scale: 1, rot: 0, opacity: 1, code: '', _el: img };
+            S.clips.push(c); selectClip(c.id); toast('تمت إضافة الصورة');
+        };
+    }
+    e.target.value = '';
+};
+
+// إصلاح إضافة الصوت بالكامل
+document.getElementById('file-audio').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f);
+    const aud = new Audio();
+    aud.src = url; aud.preload = 'auto';
+    const addAud = () => {
+        if (aud._added) return;
+        aud._added = true;
+        pushUndo();
+        const dur = (isFinite(aud.duration) && aud.duration > 0) ? Math.min(180, aud.duration) : 10;
+        const c = { id: uid(), type: 'audio', name: '♪ ' + f.name.slice(0, 12), track: 3, start: S.time, dur, volume: 1, code: '', _el: aud };
+        S.clips.push(c); selectClip(c.id); toast('تمت إضافة الصوت بنجاح');
+    };
+    aud.onloadedmetadata = addAud;
+    setTimeout(addAud, 600);
+    e.target.value = '';
+};
+
+document.getElementById('w-text').onclick = async () => {
+    const txt = await customPrompt('إضافة نص جديد', 'x$ موشن', 'اكتب النص هنا...');
+    if (!txt) return;
+    pushUndo();
+    const c = { id: uid(), type: 'text', name: txt.slice(0, 12), text: txt, color: '#FFFFFF', track: 1, start: S.time, dur: 4, x: canvas.width / 2, y: canvas.height / 2, scale: 1, rot: 0, opacity: 1, code: '' };
+    S.clips.push(c); selectClip(c.id);
+};
+
+document.getElementById('w-shape').onclick = () => {
+    pushUndo();
+    const c = { id: uid(), type: 'shape', name: 'مربع', color: '#00FFA3', track: 2, start: S.time, dur: 4, x: canvas.width / 2, y: canvas.height / 2, scale: 1, rot: 0, opacity: 1, code: '' };
+    S.clips.push(c); selectClip(c.id);
+};
+
+['p-scale', 'p-rot', 'p-op', 'p-vol'].forEach(id => {
+    document.getElementById(id).oninput = (e) => {
+        const c = getSelected(); if (!c) return;
+        const val = parseFloat(e.target.value);
+        if (id === 'p-scale') { c.scale = val; document.getElementById('v-scale').textContent = val.toFixed(2); }
+        if (id === 'p-rot') { c.rot = val; document.getElementById('v-rot').textContent = Math.round(val) + '°'; }
+        if (id === 'p-op') { c.opacity = val; document.getElementById('v-op').textContent = Math.round(val * 100) + '%'; }
+        if (id === 'p-vol') { c.volume = val; document.getElementById('v-vol').textContent = Math.round(val * 100) + '%'; syncAudioElements(); }
+    };
+});
+
+document.getElementById('insp-close').onclick = () => selectClip(null);
+document.getElementById('act-del').onclick = () => {
+    const c = getSelected(); if (!c) return;
+    if (c._el && typeof c._el.pause === 'function') c._el.pause();
+    pushUndo();
+    S.clips = S.clips.filter(x => x.id !== S.selectedId);
+    selectClip(null);
+};
+document.getElementById('act-dup').onclick = () => {
+    const c = getSelected(); if (!c) return;
+    pushUndo();
+    const copy = { ...c, id: uid(), num: undefined, start: c.start, track: c.track + 1, _el: c._el };
+    compileClipCode(copy); S.clips.push(copy); selectClip(copy.id);
+};
+document.getElementById('act-split').onclick = () => {
+    const c = getSelected(); if (!c) return;
+    if (S.time <= c.start + 0.15 || S.time >= c.start + c.dur - 0.15) { toast('ضع المؤشر داخل القطعة للقص'); return; }
+    pushUndo();
+    const firstDur = S.time - c.start;
+    const second = { ...c, id: uid(), num: undefined, start: S.time, dur: c.dur - firstDur, _el: c._el };
+    compileClipCode(second); c.dur = firstDur;
+    S.clips.push(second); renderTimeline(); toast('تم القص عند المؤشر');
+};
+
+// محرر الكود البرمجي
+function renderPresets() {
+    const all = [...BUILTIN_PRESETS, ...S.customPresets];
+    const box = document.getElementById('preset-chips');
+    box.innerHTML = all.map((p, i) => `<button class="p-chip" data-idx="${i}">${p.name}</button>`).join('');
+    box.querySelectorAll('.p-chip').forEach(btn => {
+        btn.onclick = () => { document.getElementById('code-input').value = all[btn.dataset.idx].code; };
+    });
+}
+document.getElementById('btn-open-code').onclick = () => {
+    const c = getSelected(); if (!c) return;
+    renderPresets();
+    document.getElementById('code-input').value = c.code || '';
+    document.getElementById('code-err').style.display = 'none';
+    document.getElementById('code-modal').classList.add('open');
+};
+document.getElementById('code-close').onclick = () => document.getElementById('code-modal').classList.remove('open');
+document.getElementById('code-clear').onclick = () => { document.getElementById('code-input').value = ''; };
+document.getElementById('code-save-preset').onclick = async () => {
+    const code = document.getElementById('code-input').value.trim(); if (!code) return;
+    const name = await customPrompt('حفظ التأثير كقالب', 'تأثيري', 'اسم القالب...');
+    if (!name) return;
+    S.customPresets.push({ name, code });
+    localStorage.setItem('x_presets', JSON.stringify(S.customPresets));
+    renderPresets(); toast('تم حفظ التأثير في مكتبتك');
+};
+document.getElementById('code-apply').onclick = () => {
+    const c = getSelected(); if (!c) return;
+    pushUndo();
+    c.code = document.getElementById('code-input').value;
+    const err = compileClipCode(c);
+    const errEl = document.getElementById('code-err');
+    if (err) { errEl.textContent = 'Syntax Error: ' + err; errEl.style.display = 'block'; return; }
+    errEl.style.display = 'none';
+    document.getElementById('code-modal').classList.remove('open');
+    renderTimeline(); toast('تم تطبيق الكود على القطعة');
+};
+
+document.getElementById('btn-undo').onclick = () => {
+    if (!S.undo.length) return;
+    S.redo.push(JSON.stringify(S.clips.map(c => ({ ...c, _el: undefined, _fn: undefined }))));
+    restoreSnap(S.undo.pop());
+};
+document.getElementById('btn-redo').onclick = () => {
+    if (!S.redo.length) return;
+    S.undo.push(JSON.stringify(S.clips.map(c => ({ ...c, _el: undefined, _fn: undefined }))));
+    restoreSnap(S.redo.pop());
+};
+document.getElementById('btn-ratio').onclick = () => {
+    S.ratioIdx = (S.ratioIdx + 1) % RATIOS.length;
+    const r = RATIOS[S.ratioIdx];
+    canvas.width = r.w; canvas.height = r.h;
+    document.getElementById('hud-ratio').textContent = r.label;
+    toast('نسبة العرض: ' + r.label);
+};
+document.getElementById('btn-expand-tl').onclick = (e) => {
+    document.getElementById('main-area').classList.toggle('tl-expanded');
+    e.currentTarget.classList.toggle('active');
+};
+document.getElementById('btn-zin').onclick = () => { S.pxPerSec = Math.min(180, S.pxPerSec + 15); renderTimeline(); syncScrollToTime(); };
+document.getElementById('btn-zout').onclick = () => { S.pxPerSec = Math.max(20, S.pxPerSec - 15); renderTimeline(); syncScrollToTime(); };
+
+document.getElementById('btn-snap').onclick = () => {
+    const prevSel = S.selectedId; S.selectedId = null;
+    setTimeout(() => {
+        const b64 = canvas.toDataURL('image/png').split(',')[1];
+        S.selectedId = prevSel;
+        const name = 'x_frame_' + Date.now() + '.png';
+        if (window.Native && Native.saveBase64('x_motion_exports', name, b64)) toast('تم حفظ الإطار في Download/x_motion_exports');
+    }, 30);
+};
+
+document.getElementById('btn-save-proj').onclick = () => {
+    const data = JSON.stringify({ ratioIdx: S.ratioIdx, clips: S.clips.map(c => ({ ...c, _el: undefined, _fn: undefined })) }, null, 2);
+    if (window.Native && Native.saveText('x_motion_projects', 'project_latest.json', data)) toast('تم حفظ المشروع محلياً');
+};
+
+document.getElementById('btn-export').onclick = () => {
+    if (!S.clips.length) { toast('أضف قطعة واحدة على الأقل'); return; }
+    if (typeof MediaRecorder === 'undefined') { toast('التصدير غير مدعوم هنا'); return; }
+    const endT = Math.max(2, ...S.clips.map(c => c.start + c.dur));
+    S.selectedId = null; updateInspector();
+    S.time = 0; S.playing = true; updatePlayIcon(); syncScrollToTime();
+    const stream = canvas.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+    rec.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+            const b64 = reader.result.split(',')[1];
+            const name = 'x_video_' + Date.now() + '.webm';
+            if (window.Native && Native.saveBase64('x_motion_exports', name, b64)) toast('تم التصدير إلى Download/x_motion_exports');
+        };
+        reader.readAsDataURL(blob);
+    };
+    rec.start(); toast('جاري التصدير...');
+    setTimeout(() => { S.playing = false; updatePlayIcon(); rec.stop(); }, endT * 1000);
+};
+
+window.addEventListener('resize', () => { renderTimeline(); syncScrollToTime(); });
+if (window.lucide) lucide.createIcons();
+setTimeout(() => { renderTimeline(); syncScrollToTime(); }, 80);
+requestAnimationFrame(drawFrame);
+</script>
+
+<script id="x-v21-surgical">
+(function () {
+    // تحميل الخطوط المحفوظة مسبقاً عند التشغيل
+    async function loadSavedFonts() {
+        for (const f of (S.fonts || [])) {
+            try {
+                const ff = new FontFace(f.name, `url(${f.dataUrl})`);
+                await ff.load();
+                document.fonts.add(ff);
+            } catch (e) {}
+        }
+    }
+    loadSavedFonts();
+
+    function renderFontList(c) {
+        const row = document.getElementById('row-font');
+        const list = document.getElementById('font-list');
+        if (!row || !list) return;
+        if (!c || c.type !== 'text') { row.style.display = 'none'; return; }
+        row.style.display = 'block';
+        const allFonts = [{ name: 'AppFont', label: 'افتراضي' }, ...(S.fonts || []).map(f => ({ name: f.name, label: f.name }))];
+        list.innerHTML = allFonts.map(f => {
+            const on = (c.font || 'AppFont') === f.name;
+            return `<button type="button" data-fname="${f.name}" style="padding:4px 9px;border-radius:7px;border:1px solid ${on ? 'var(--accent-2)' : 'var(--border)'};background:${on ? 'rgba(0,255,163,0.16)' : 'var(--panel-2)'};color:${on ? 'var(--accent-2)' : 'var(--text)'};font-size:10px;font-weight:800;white-space:nowrap;flex-shrink:0;cursor:pointer;font-family:'${f.name}',AppFont,sans-serif;">${f.label}</button>`;
+        }).join('');
+        list.querySelectorAll('[data-fname]').forEach(btn => {
+            btn.onclick = () => { c.font = btn.dataset.fname; renderFontList(c); };
+        });
+    }
+
+    const origUpdateInsp = updateInspector;
+    updateInspector = function () {
+        origUpdateInsp();
+        renderFontList(getSelected());
+    };
+
+    const addFontBtn = document.getElementById('btn-add-font');
+    const fontInput = document.getElementById('file-font');
+    if (addFontBtn && fontInput) {
+        addFontBtn.onclick = () => fontInput.click();
+        fontInput.onchange = (e) => {
+            const file = e.target.files[0]; if (!file) return;
+            const rawName = file.name.replace(/\.[^/.]+$/, '').slice(0, 18);
+            const reader = new FileReader();
+            reader.onload = async () => {
+                try {
+                    const dataUrl = reader.result;
+                    const ff = new FontFace(rawName, `url(${dataUrl})`);
+                    await ff.load();
+                    document.fonts.add(ff);
+                    S.fonts = (S.fonts || []).filter(x => x.name !== rawName);
+                    S.fonts.push({ name: rawName, dataUrl });
+                    localStorage.setItem('x_fonts', JSON.stringify(S.fonts));
+                    const c = getSelected();
+                    if (c && c.type === 'text') { c.font = rawName; renderFontList(c); }
+                    toast('تمت إضافة وحفظ الخط: ' + rawName);
+                } catch (err) { toast('تعذر قراءة ملف الخط'); }
+            };
+            reader.readAsDataURL(file);
+            e.target.value = '';
+        };
+    }
+
+    // إلغاء التحديد عند الضغط في فراغ التايملاين
+    tlScroll.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.tl-clip')) selectClip(null);
+    });
+
+    // سحب سلس للطبقات في التايملاين بدون إعادة بناء DOM أثناء الحركة
+    const origRenderTL = renderTimeline;
+    renderTimeline = function () {
+        origRenderTL();
+        tlContent.querySelectorAll('.tl-clip').forEach(el => {
+            const id = el.dataset.id;
+            el.onpointerdown = (e) => {
+                if (e.target.classList.contains('trim-h')) return;
+                e.stopPropagation();
+                const clip = S.clips.find(x => x.id === id);
+                if (!clip) return;
+                const startX = e.clientX, startY = e.clientY;
+                const origStart = clip.start, origTrack = clip.track;
+                let moved = false;
+
+                // تحديد بصري فوري بدون إعادة بناء التايملاين
+                if (S.selectedId !== id) {
+                    S.selectedId = id;
+                    tlContent.querySelectorAll('.tl-clip.selected').forEach(x => x.classList.remove('selected'));
+                    el.classList.add('selected');
+                    updateInspector();
+                }
+
+                const onMove = (ev) => {
+                    const dx = ev.clientX - startX, dy = ev.clientY - startY;
+                    if (!moved && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) { moved = true; pushUndo(); }
+                    if (!moved) return;
+                    clip.start = Math.max(0, origStart + dx / S.pxPerSec);
+                    const dTrack = Math.round(dy / 41);
+                    clip.track = Math.max(0, origTrack + dTrack);
+                    el.style.left = (clip.start * S.pxPerSec) + 'px';
+                    el.style.transform = `translateY(${(clip.track - origTrack) * 41}px)`;
+                };
+                const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    el.style.transform = '';
+                    if (moved) renderTimeline();
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+            };
+        });
+    };
+
+    // تم استبدال تفاعل المسرح بالمحرك الجراحي الموحد أدناه
+
+    renderTimeline();
+})();
+</script>
+
+
+<script id="x-clip-num-id">
+(function () {
+    let nextNum = 1;
+    function ensureNumIds() {
+        for (const c of S.clips) {
+            if (!c.num) c.num = nextNum++;
+            else if (c.num >= nextNum) nextNum = c.num + 1;
+        }
+    }
+
+    const origRender = renderTimeline;
+    renderTimeline = function () {
+        ensureNumIds();
+        origRender();
+        tlContent.querySelectorAll('.tl-clip').forEach(el => {
+            const c = S.clips.find(x => x.id === el.dataset.id);
+            const sp = el.querySelector('span');
+            if (c && sp && !sp.textContent.startsWith('#' + c.num + ' ')) {
+                sp.textContent = '#' + c.num + ' ' + c.name;
+            }
+        });
+    };
+
+    const origInsp = updateInspector;
+    updateInspector = function () {
+        ensureNumIds();
+        origInsp();
+        const c = getSelected();
+        if (c) document.getElementById('insp-name').textContent = '#' + c.num + ' · ' + c.name;
+    };
+
+    // دوال جاهزة في XApp لاستهداف القطع بالرقم
+    if (window.XApp) {
+        window.XApp.getClip = (num) => S.clips.find(c => c.num === Number(num)) || null;
+        window.XApp.applyFX = (num, code) => {
+            const c = S.clips.find(x => x.num === Number(num));
+            if (!c) { toast('لم يتم العثور على القطعة #' + num); return false; }
+            c.code = code || '';
+            const err = compileClipCode(c);
+            if (err) { toast('خطأ في الكود: ' + err); return false; }
+            renderTimeline();
+            toast('تم تطبيق التأثير على #' + num);
+            return true;
+        };
+    }
+
+    renderTimeline();
+})();
+</script>
+
+
+<script id="x-copy-id-patch">
+(function () {
+    function copyTextSafe(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+        } else {
+            fallbackCopy(text);
+        }
+    }
+    function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        ta.remove();
+    }
+
+    const btn = document.getElementById('btn-copy-id');
+    if (btn) {
+        btn.onclick = () => {
+            const c = getSelected();
+            if (!c) { toast('حدد قطعة أولاً لنسخ معرفها'); return; }
+            const val = '#' + (c.num || 1);
+            copyTextSafe(val);
+            toast('تم نسخ المعرف: ' + val);
+        };
+    }
+    if (window.lucide) lucide.createIcons();
+})();
+</script>
+
+
+<script id="x-layer-btn-patch">
+(function () {
+    const btn = document.getElementById('w-shape');
+    const inp = document.getElementById('file-layer');
+    if (!btn || !inp) return;
+
+    function findFreeLayerTrack(startTime, dur) {
+        for (let tr = 1; tr <= 20; tr++) {
+            const busy = S.clips.some(c => c.track === tr && !(startTime + dur <= c.start || startTime >= c.start + c.dur));
+            if (!busy) return tr;
+        }
+        return 1;
+    }
+
+    btn.onclick = () => inp.click();
+
+    inp.onchange = (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        const url = URL.createObjectURL(f);
+        pushUndo();
+        if (f.type.startsWith('video/')) {
+            const v = document.createElement('video');
+            v.src = url; v.playsInline = true; v.preload = 'auto';
+            v.onloadedmetadata = () => {
+                const dur = Math.min(60, v.duration || 5);
+                const tr = findFreeLayerTrack(S.time, dur);
+                const c = { id: uid(), type: 'video', name: f.name.slice(0, 14), track: tr, start: S.time, dur, x: canvas.width / 2, y: canvas.height / 2, scale: 0.7, rot: 0, opacity: 1, volume: 1, code: '', _el: v };
+                S.clips.push(c); selectClip(c.id); toast('تمت إضافة طبقة فيديو');
+            };
+        } else {
+            const img = new Image(); img.src = url;
+            img.onload = () => {
+                const dur = 5;
+                const tr = findFreeLayerTrack(S.time, dur);
+                const c = { id: uid(), type: 'image', name: f.name.slice(0, 14), track: tr, start: S.time, dur, x: canvas.width / 2, y: canvas.height / 2, scale: 0.7, rot: 0, opacity: 1, code: '', _el: img };
+                S.clips.push(c); selectClip(c.id); toast('تمت إضافة طبقة صورة');
+            };
+        }
+        e.target.value = '';
+    };
+
+    if (window.lucide) lucide.createIcons();
+})();
+</script>
+
+
+
+<script id="x-stage-select-all-surgical">
+(function () {
+    S.multiMode = false;
+    S.selectedIds = new Set();
+    let groupSliderBase = null;
+    let pendingMulti = null;
+
+    const btnMulti = document.getElementById('btn-select-all');
+    const alphaCanvas = document.createElement('canvas');
+    alphaCanvas.width = 1;
+    alphaCanvas.height = 1;
+    const alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true });
+
+    // 1) إصلاح زر إطار العرض (16:9 / 9:16 / 1:1) وتطبيق الأبعاد فعلياً
+    function applyCanvasAspect() {
+        canvas.style.aspectRatio = canvas.width + ' / ' + canvas.height;
+    }
+    applyCanvasAspect();
+
+    const ratioBtn = document.getElementById('btn-ratio');
+    if (ratioBtn) {
+        ratioBtn.onclick = () => {
+            const oldW = canvas.width, oldH = canvas.height;
+            S.ratioIdx = (S.ratioIdx + 1) % RATIOS.length;
+            const r = RATIOS[S.ratioIdx];
+            canvas.width = r.w;
+            canvas.height = r.h;
+            applyCanvasAspect();
+            const dx = (r.w - oldW) / 2;
+            const dy = (r.h - oldH) / 2;
+            for (const c of S.clips) {
+                if (c.type !== 'audio') {
+                    c.x += dx;
+                    c.y += dy;
+                }
+            }
+            const hud = document.getElementById('hud-ratio');
+            if (hud) hud.textContent = r.label;
+            toast('إطار العرض: ' + r.label + ' (' + r.w + '×' + r.h + ')');
+        };
+    }
+
+    // 2) إضافة صف أزرار اختيارية داخل لوحة الخصائص لوضع التحديد المتعدد
+    const inspView = document.getElementById('insp-view');
+    const inspHead = inspView ? inspView.querySelector('.insp-head') : null;
+    let multiBar = document.getElementById('multi-actions-row');
+    if (inspView && inspHead && !multiBar) {
+        multiBar = document.createElement('div');
+        multiBar.id = 'multi-actions-row';
+        multiBar.style.cssText = 'display:none;gap:5px;';
+        multiBar.innerHTML =
+            '<button type="button" class="insp-act" id="m-pick-all" style="flex:1;color:var(--accent-2);border-color:rgba(0,255,163,0.35);">تحديد الكل</button>' +
+            '<button type="button" class="insp-act" id="m-clear-all" style="flex:1;">إلغاء الكل</button>';
+        inspHead.insertAdjacentElement('afterend', multiBar);
+    }
+
+    function getMultiClips() {
+        return S.clips.filter(c => c.type !== 'audio' && S.selectedIds.has(c.id));
+    }
+
+    function setMultiMode(on) {
+        S.multiMode = !!on;
+        if (S.multiMode) {
+            S.selectedIds.clear();
+            const cur = getSelected();
+            if (cur && cur.type !== 'audio') S.selectedIds.add(cur.id);
+            S.selectedId = null;
+        } else {
+            S.selectedIds.clear();
+            pendingMulti = null;
+        }
+        if (btnMulti) btnMulti.classList.toggle('active', S.multiMode);
+        updateInspector();
+        renderTimeline();
+    }
+
+    if (btnMulti) {
+        btnMulti.onclick = () => {
+            const hasVisual = S.clips.some(c => c.type !== 'audio');
+            if (!hasVisual) { toast('لا توجد طبقات لتحديدها'); return; }
+            setMultiMode(!S.multiMode);
+            toast(S.multiMode ? 'وضع التحديد المتعدد: اضغط على القطع لاختيارها' : 'تم إنهاء التحديد المتعدد');
+        };
+    }
+
+    if (document.getElementById('m-pick-all')) {
+        document.getElementById('m-pick-all').onclick = () => {
+            S.clips.forEach(c => { if (c.type !== 'audio') S.selectedIds.add(c.id); });
+            updateInspector();
+            renderTimeline();
+        };
+    }
+    if (document.getElementById('m-clear-all')) {
+        document.getElementById('m-clear-all').onclick = () => {
+            S.selectedIds.clear();
+            updateInspector();
+            renderTimeline();
+        };
+    }
+
+    // منع إلغاء وضع التحديد المتعدد بالخطأ عند الضغط في فراغ التايملاين
+    const origSelectClip = selectClip;
+    selectClip = function (id) {
+        if (S.multiMode) {
+            if (id === null) return;
+            const c = S.clips.find(x => x.id === id);
+            if (c && c.type !== 'audio') {
+                if (S.selectedIds.has(id)) S.selectedIds.delete(id);
+                else S.selectedIds.add(id);
+                updateInspector();
+                renderTimeline();
+            }
+            return;
+        }
+        origSelectClip(id);
+    };
+
+    // اعتراض الضغط على القطع في التايملاين أثناء وضع التحديد المتعدد لاختيار/إلغاء كل قطعة
+    tlContent.addEventListener('pointerdown', (e) => {
+        if (!S.multiMode) return;
+        const clipEl = e.target.closest('.tl-clip');
+        if (!clipEl || e.target.classList.contains('trim-h')) return;
+        const c = S.clips.find(x => x.id === clipEl.dataset.id);
+        if (!c || c.type === 'audio') return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (S.selectedIds.has(c.id)) S.selectedIds.delete(c.id);
+        else S.selectedIds.add(c.id);
+        updateInspector();
+        renderTimeline();
+    }, true);
+
+    // تمييز القطع المختارة فقط في التايملاين
+    const origRenderTL = renderTimeline;
+    renderTimeline = function () {
+        origRenderTL();
+        if (S.multiMode) {
+            tlContent.querySelectorAll('.tl-clip').forEach(el => {
+                el.classList.toggle('selected', S.selectedIds.has(el.dataset.id));
+            });
+        }
+    };
+
+    // تحديث لوحة الخصائص لوضع التحديد المتعدد
+    const origUpdateInsp = updateInspector;
+    updateInspector = function () {
+        const fxBtn = document.getElementById('btn-open-code');
+        const splitBtn = document.getElementById('act-split');
+        if (!S.multiMode) {
+            if (multiBar) multiBar.style.display = 'none';
+            if (fxBtn) fxBtn.style.display = 'flex';
+            if (splitBtn) splitBtn.style.display = 'flex';
+            origUpdateInsp();
+            return;
+        }
+
+        const selList = getMultiClips();
+        const wheel = document.getElementById('wheel-view');
+        const insp = document.getElementById('insp-view');
+        wheel.style.display = 'none';
+        insp.classList.add('show');
+        if (multiBar) multiBar.style.display = 'flex';
+        if (fxBtn) fxBtn.style.display = 'none';
+        if (splitBtn) splitBtn.style.display = 'none';
+
+        document.getElementById('insp-name').textContent = 'تحديد متعدد (' + selList.length + ')';
+
+        const hasSel = selList.length > 0;
+        document.getElementById('row-scale').style.display = hasSel ? 'flex' : 'none';
+        document.getElementById('row-rot').style.display = hasSel ? 'flex' : 'none';
+        document.getElementById('row-op').style.display = hasSel ? 'flex' : 'none';
+        document.getElementById('row-vol').style.display = 'none';
+        const rf = document.getElementById('row-font'); if (rf) rf.style.display = 'none';
+        const rc = document.getElementById('row-color'); if (rc) rc.style.display = 'none';
+
+        if (hasSel) {
+            document.getElementById('p-scale').value = 1;
+            document.getElementById('v-scale').textContent = '1.00';
+            document.getElementById('p-rot').value = 0;
+            document.getElementById('v-rot').textContent = '0°';
+            const avgOp = selList.reduce((s, c) => s + c.opacity, 0) / selList.length;
+            document.getElementById('p-op').value = avgOp;
+            document.getElementById('v-op').textContent = Math.round(avgOp * 100) + '%';
+        }
+    };
+
+    document.getElementById('insp-close').onclick = () => {
+        if (S.multiMode) setMultiMode(false);
+        else selectClip(null);
+    };
+
+    // دعم حذف ونسخ القطع المختارة في وضع التحديد المتعدد
+    const delBtn = document.getElementById('act-del');
+    const origDel = delBtn.onclick;
+    delBtn.onclick = () => {
+        if (!S.multiMode) { if (origDel) origDel(); return; }
+        const selList = getMultiClips();
+        if (!selList.length) { toast('اختر قطعة واحدة على الأقل'); return; }
+        pushUndo();
+        selList.forEach(c => { if (c._el && typeof c._el.pause === 'function') c._el.pause(); });
+        S.clips = S.clips.filter(c => !S.selectedIds.has(c.id));
+        S.selectedIds.clear();
+        updateInspector();
+        renderTimeline();
+        toast('تم حذف ' + selList.length + ' قطع');
+    };
+
+    const dupBtn = document.getElementById('act-dup');
+    const origDup = dupBtn.onclick;
+    dupBtn.onclick = () => {
+        if (!S.multiMode) { if (origDup) origDup(); return; }
+        const selList = getMultiClips();
+        if (!selList.length) { toast('اختر قطعة واحدة على الأقل'); return; }
+        pushUndo();
+        const newIds = [];
+        selList.forEach(c => {
+            const copy = { ...c, id: uid(), num: undefined, track: c.track + 1, _el: c._el };
+            compileClipCode(copy);
+            S.clips.push(copy);
+            newIds.push(copy.id);
+        });
+        S.selectedIds = new Set(newIds);
+        updateInspector();
+        renderTimeline();
+        toast('تم نسخ ' + selList.length + ' قطع');
+    };
+
+    // ربط منزلقات الحجم والدوران والشفافية بالقطع المختارة فقط
+    function captureGroupSliderBase() {
+        const selList = getMultiClips();
+        if (!selList.length) { groupSliderBase = null; return; }
+        const gb = getGroupBounds();
+        const cx = gb ? gb.cx : canvas.width / 2;
+        const cy = gb ? gb.cy : canvas.height / 2;
+        groupSliderBase = {
+            cx, cy,
+            items: selList.map(c => ({ c, x: c.x, y: c.y, scale: c.scale, rot: c.rot, opacity: c.opacity }))
+        };
+    }
+
+    ['p-scale', 'p-rot', 'p-op'].forEach(id => {
+        const el = document.getElementById(id);
+        const origInput = el.oninput;
+        el.addEventListener('pointerdown', () => {
+            if (S.multiMode && S.selectedIds.size > 0) { pushUndo(); captureGroupSliderBase(); }
+        });
+        el.addEventListener('change', () => {
+            if (!S.multiMode) return;
+            groupSliderBase = null;
+            if (id === 'p-scale') { el.value = 1; document.getElementById('v-scale').textContent = '1.00'; }
+            if (id === 'p-rot') { el.value = 0; document.getElementById('v-rot').textContent = '0°'; }
+        });
+        el.oninput = (e) => {
+            if (!S.multiMode) {
+                if (origInput) origInput.call(el, e);
+                return;
+            }
+            if (!groupSliderBase) captureGroupSliderBase();
+            if (!groupSliderBase) return;
+            const val = parseFloat(e.target.value);
+            if (id === 'p-scale') {
+                document.getElementById('v-scale').textContent = val.toFixed(2);
+                for (const it of groupSliderBase.items) {
+                    it.c.x = groupSliderBase.cx + (it.x - groupSliderBase.cx) * val;
+                    it.c.y = groupSliderBase.cy + (it.y - groupSliderBase.cy) * val;
+                    it.c.scale = Math.max(0.05, Math.min(8, it.scale * val));
+                }
+            } else if (id === 'p-rot') {
+                document.getElementById('v-rot').textContent = Math.round(val) + '°';
+                const rad = (val * Math.PI) / 180;
+                const cos = Math.cos(rad), sin = Math.sin(rad);
+                for (const it of groupSliderBase.items) {
+                    const dx = it.x - groupSliderBase.cx;
+                    const dy = it.y - groupSliderBase.cy;
+                    it.c.x = groupSliderBase.cx + (dx * cos - dy * sin);
+                    it.c.y = groupSliderBase.cy + (dx * sin + dy * cos);
+                    it.c.rot = it.rot + val;
+                }
+            } else if (id === 'p-op') {
+                document.getElementById('v-op').textContent = Math.round(val * 100) + '%';
+                for (const it of groupSliderBase.items) it.c.opacity = val;
+            }
+        };
+    });
+
+    function getClipBaseHalfBox(c) {
+        const W = canvas.width, H = canvas.height;
+        let hw = 80, hh = 55;
+        if (c.type === 'image' && c._el) {
+const { bw, bh } = getFixedImgSize(c, W, H);
+hw = bw / 2; hh = bh / 2;
+} else if (c.type === 'video' && c._el) {
+            const vw = c._el.videoWidth || W, vh = c._el.videoHeight || H;
+            const fit = Math.min(W / vw, H / vh);
+            hw = (vw * fit) / 2; hh = (vh * fit) / 2;
+        } else if (c.type === 'text') {
+            ctx.save();
+            ctx.font = `900 54px "${c.font || 'AppFont'}", AppFont, sans-serif`;
+            const tw = ctx.measureText(c.text || 'نص').width;
+            ctx.restore();
+            hw = Math.max(46, tw / 2 + 12);
+            hh = 36;
+        } else if (c.type === 'shape') {
+            hw = 80; hh = 80;
+        }
+        return { hw, hh };
+    }
+
+    function hitTestClipOnStage(c, mx, my) {
+        const sc = Math.max(0.05, c.scale);
+        const dx = mx - c.x, dy = my - c.y;
+        const rad = -(c.rot * Math.PI) / 180;
+        const lx = (dx * Math.cos(rad) - dy * Math.sin(rad)) / sc;
+        const ly = (dx * Math.sin(rad) + dy * Math.cos(rad)) / sc;
+        const { hw, hh } = getClipBaseHalfBox(c);
+        const margin = 12 / sc;
+
+        if (Math.abs(lx) > hw + margin || Math.abs(ly) > hh + margin) {
+            return { hit: false, solid: false };
+        }
+
+        const _elW = c._el ? (c._el.naturalWidth || c._el.width || 0) : 0;
+const _elH = c._el ? (c._el.naturalHeight || c._el.height || 0) : 0;
+if (c.type === 'image' && c._el && _elW > 0 && _elH > 0) {
+if (Math.abs(lx) <= hw && Math.abs(ly) <= hh) {
+const u = Math.floor(((lx + hw) / (2 * hw)) * _elW);
+const v = Math.floor(((ly + hh) / (2 * hh)) * _elH);
+if (u >= 0 && v >= 0 && u < _elW && v < _elH) {
+                    try {
+                        alphaCtx.clearRect(0, 0, 1, 1);
+                        alphaCtx.drawImage(c._el, u, v, 1, 1, 0, 0, 1, 1);
+                        const a = alphaCtx.getImageData(0, 0, 1, 1).data[3];
+                        return { hit: true, solid: a > 25 };
+                    } catch (e) {}
+                }
+            }
+            return { hit: true, solid: false };
+        }
+        return { hit: true, solid: true };
+    }
+
+    function pickClipAtPoint(mx, my) {
+        const visibleClips = S.clips
+            .filter(c => c.type !== 'audio' && S.time >= c.start && S.time <= c.start + c.dur)
+            .sort((a, b) => S.clips.indexOf(a) - S.clips.indexOf(b));
+
+        let fallback = null;
+        for (const c of visibleClips) {
+            const res = hitTestClipOnStage(c, mx, my);
+            if (res.hit && res.solid) return c;
+            if (res.hit && !fallback) fallback = c;
+        }
+        return fallback;
+    }
+
+    function getGroupBounds() {
+        const selAll = getMultiClips();
+        if (!selAll.length) return null;
+        let vis = selAll.filter(c => S.time >= c.start && S.time <= c.start + c.dur);
+        if (!vis.length) vis = selAll;
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const c of vis) {
+            const { hw: bhw, hh: bhh } = getClipBaseHalfBox(c);
+            const hw = bhw * c.scale, hh = bhh * c.scale;
+            const rad = (c.rot * Math.PI) / 180;
+            const cos = Math.cos(rad), sin = Math.sin(rad);
+            for (const [px, py] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+                const wx = c.x + px * cos - py * sin;
+                const wy = c.y + px * sin + py * cos;
+                if (wx < minX) minX = wx;
+                if (wx > maxX) maxX = wx;
+                if (wy < minY) minY = wy;
+                if (wy > maxY) maxY = wy;
+            }
+        }
+        return { minX, minY, maxX, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, handleX: maxX, handleY: maxY };
+    }
+
+    // اعتراض أحداث المسرح في طور الالتقاط (Capture) دون استنساخ canvas
+    canvas.addEventListener('pointerdown', (e) => {
+        e.stopImmediatePropagation();
+        const rect = canvas.getBoundingClientRect();
+        const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+        // أ) وضع التحديد المتعدد: نقرة لاختيار/إلغاء قطعة، وسحب لتحريك أو تكبير المختار فقط
+        if (S.multiMode) {
+            const gb = getGroupBounds();
+            if (gb && Math.hypot(mx - gb.handleX, my - gb.handleY) < 40) {
+                pushUndo();
+                stageMode = 'group-transform';
+                dragInfo = {
+                    cx: gb.cx, cy: gb.cy,
+                    baseDist: Math.max(12, Math.hypot(mx - gb.cx, my - gb.cy)),
+                    baseAngle: Math.atan2(my - gb.cy, mx - gb.cx),
+                    items: getMultiClips().map(c => ({ c, x: c.x, y: c.y, scale: c.scale, rot: c.rot }))
+                };
+                return;
+            }
+            const hitCandidate = pickClipAtPoint(mx, my);
+            const insideGroup = !!(gb && mx >= gb.minX - 14 && mx <= gb.maxX + 14 && my >= gb.minY - 14 && my <= gb.maxY + 14);
+            pendingMulti = { hitCandidate, mx, my, insideGroup, moved: false };
+            return;
+        }
+
+        // ب) الوضع العادي: مقبض التكبير والتدوير للقطعة المحددة
+        const sel = getSelected();
+        if (sel && sel.type !== 'audio' && S.time >= sel.start && S.time <= sel.start + sel.dur) {
+            const handle = getResizeHandlePos(sel);
+            if (Math.hypot(mx - handle.x, my - handle.y) < 38) {
+                pushUndo();
+                stageMode = 'transform';
+                dragInfo = {
+                    baseDist: Math.max(10, Math.hypot(mx - sel.x, my - sel.y)),
+                    baseAngle: Math.atan2(my - sel.y, mx - sel.x),
+                    origScale: sel.scale, origRot: sel.rot
+                };
+                return;
+            }
+        }
+
+        // ج) الوضع العادي: تحديد وسحب أي قطعة من شاشة العرض مباشرة
+        const hitCandidate = pickClipAtPoint(mx, my);
+        if (hitCandidate) {
+            if (S.selectedId !== hitCandidate.id) selectClip(hitCandidate.id);
+            pushUndo();
+            stageMode = 'move';
+            dragInfo = { mx, my, cx: hitCandidate.x, cy: hitCandidate.y };
+            return;
+        }
+
+        stageMode = null;
+        if (S.selectedId) selectClip(null);
+    }, true);
+
+    window.addEventListener('pointermove', (e) => {
+        if (!pendingMulti && stageMode !== 'group-move' && stageMode !== 'group-transform') return;
+        const rect = canvas.getBoundingClientRect();
+        const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+        if (pendingMulti && !pendingMulti.moved) {
+            if (Math.hypot(mx - pendingMulti.mx, my - pendingMulti.my) > 7) {
+                pendingMulti.moved = true;
+                const canDragGroup = S.selectedIds.size > 0 && (
+                    pendingMulti.insideGroup ||
+                    (pendingMulti.hitCandidate && S.selectedIds.has(pendingMulti.hitCandidate.id))
+                );
+                if (canDragGroup) {
+                    const gb = getGroupBounds();
+                    if (gb) {
+                        pushUndo();
+                        stageMode = 'group-move';
+                        dragInfo = {
+                            mx: pendingMulti.mx, my: pendingMulti.my,
+                            cx: gb.cx, cy: gb.cy,
+                            items: getMultiClips().map(c => ({ c, x: c.x, y: c.y }))
+                        };
+                    }
+                }
+            }
+        }
+
+        if (stageMode === 'group-move') {
+            let dx = mx - dragInfo.mx;
+            let dy = my - dragInfo.my;
+            if (Math.abs((dragInfo.cx + dx) - canvas.width / 2) < 16) dx = canvas.width / 2 - dragInfo.cx;
+            if (Math.abs((dragInfo.cy + dy) - canvas.height / 2) < 16) dy = canvas.height / 2 - dragInfo.cy;
+            for (const it of dragInfo.items) {
+                it.c.x = it.x + dx;
+                it.c.y = it.y + dy;
+            }
+        } else if (stageMode === 'group-transform') {
+            const curDist = Math.max(12, Math.hypot(mx - dragInfo.cx, my - dragInfo.cy));
+            const curAngle = Math.atan2(my - dragInfo.cy, mx - dragInfo.cx);
+            const scaleRatio = Math.max(0.1, Math.min(6, curDist / dragInfo.baseDist));
+            const dAngle = curAngle - dragInfo.baseAngle;
+            const dDeg = (dAngle * 180) / Math.PI;
+            const cos = Math.cos(dAngle), sin = Math.sin(dAngle);
+            for (const it of dragInfo.items) {
+                const dx = it.x - dragInfo.cx;
+                const dy = it.y - dragInfo.cy;
+                it.c.x = dragInfo.cx + (dx * cos - dy * sin) * scaleRatio;
+                it.c.y = dragInfo.cy + (dx * sin + dy * cos) * scaleRatio;
+                it.c.scale = Math.max(0.05, Math.min(8, it.scale * scaleRatio));
+                it.c.rot = it.rot + dDeg;
+            }
+        }
+    });
+
+    window.addEventListener('pointerup', () => {
+        if (pendingMulti) {
+            if (!pendingMulti.moved && pendingMulti.hitCandidate) {
+                const cid = pendingMulti.hitCandidate.id;
+                if (S.selectedIds.has(cid)) S.selectedIds.delete(cid);
+                else S.selectedIds.add(cid);
+                updateInspector();
+                renderTimeline();
+            }
+            pendingMulti = null;
+        }
+    });
+
+    // رسم حدود القطع المختارة + الإطار الجماعي ومقبض التكبير والتدوير
+    const origDrawFrame = drawFrame;
+    drawFrame = function (ts) {
+        origDrawFrame(ts);
+        if (S.multiMode && !S.playing) {
+            const activeSel = getMultiClips().filter(c => S.time >= c.start && S.time <= c.start + c.dur);
+            for (const c of activeSel) {
+                const { hw: bhw, hh: bhh } = getClipBaseHalfBox(c);
+                const hw = bhw * c.scale, hh = bhh * c.scale;
+                ctx.save();
+                ctx.translate(c.x, c.y);
+                ctx.rotate((c.rot * Math.PI) / 180);
+                ctx.strokeStyle = 'rgba(250,204,21,0.75)';
+                ctx.lineWidth = 1.6;
+                ctx.setLineDash([5, 4]);
+                ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
+                ctx.restore();
+            }
+
+            const gb = getGroupBounds();
+            if (gb) {
+                ctx.save();
+                ctx.strokeStyle = '#00FFA3';
+                ctx.lineWidth = 2.5;
+                ctx.setLineDash([8, 5]);
+                ctx.strokeRect(gb.minX, gb.minY, gb.maxX - gb.minX, gb.maxY - gb.minY);
+                ctx.setLineDash([]);
+                ctx.fillStyle = '#FACC15';
+                ctx.beginPath();
+                ctx.arc(gb.handleX, gb.handleY, 14, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#09090D';
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+
+                if (stageMode === 'group-move') {
+                    ctx.strokeStyle = 'rgba(0,255,163,0.7)';
+                    ctx.lineWidth = 1.5;
+                    if (Math.abs(gb.cx - canvas.width / 2) < 2) {
+                        ctx.beginPath(); ctx.moveTo(canvas.width / 2, 0); ctx.lineTo(canvas.width / 2, canvas.height); ctx.stroke();
+                    }
+                    if (Math.abs(gb.cy - canvas.height / 2) < 2) {
+                        ctx.beginPath(); ctx.moveTo(0, canvas.height / 2); ctx.lineTo(canvas.width, canvas.height / 2); ctx.stroke();
+                    }
+                }
+                ctx.restore();
+            }
+        }
+    };
+
+    if (window.lucide) lucide.createIcons();
+})();
+</script>
+
+<script src="logo-splitter.js"></script>
+
+
+<script id="x-strict-no-overlap">
+(function () {
+    function overlaps(a, b) {
+        return a.id !== b.id &&
+               a.track === b.track &&
+               a.start < (b.start + b.dur - 0.02) &&
+               (a.start + a.dur) > (b.start + 0.02);
+    }
+
+    function resolveTrackCollisions(movedClip) {
+        if (!movedClip) return;
+        const origTrack = Math.max(0, movedClip.track);
+        const busy = (tr) => S.clips.some(o => o.id !== movedClip.id && o.track === tr &&
+            movedClip.start < (o.start + o.dur - 0.02) && (movedClip.start + movedClip.dur) > (o.start + 0.02));
+        if (!busy(origTrack)) return;
+        for (let step = 1; step <= 40; step++) {
+            if (!busy(origTrack + step)) { movedClip.track = origTrack + step; return; }
+            if (origTrack - step >= 0 && !busy(origTrack - step)) { movedClip.track = origTrack - step; return; }
+        }
+    }
+
+    const prevRenderTL = renderTimeline;
+    renderTimeline = function () {
+        // ضمان عدم وجود أي قطعتين متداخلتين في نفس السطح
+        for (let i = 0; i < S.clips.length; i++) {
+            const c = S.clips[i];
+            const hasCol = S.clips.some((o, idx) => idx < i && overlaps(c, o));
+            if (hasCol) resolveTrackCollisions(c);
+        }
+        prevRenderTL();
+    };
+
+    renderTimeline();
+})();
+</script>
+
+<script src="motion-engine.js"></script>
+<script src="key-scripts.js"></script>
+  <script src="xm-fx-engine.js"></script>
+<script src="x-vault-builtin.js"></script>
+<script src="vault-studio.js"></script>
+  <script src="plp-importer.js"></script>
+<script src="crop-tool.js"></script>
+<script src="project-autosave.js"></script>
+<script src="new-project.js"></script>
+<script src="svg-vector.js"></script>
+<script src="layer-order.js"></script>
+<script src="timeline-precision.js"></script>
+<script src="project-map.js"></script>
+<script src="sfx-cinema-pro.js"></script>
+<script src="reel-showcase.js"></script>
+
+<style id="xm-pro-theme">
+@font-face {
+  font-family: 'XMEnglish';
+  src: url('font_en.ttf') format('truetype');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'XMArabic';
+  src: url('font_ar.otf') format('opentype');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+  font-display: swap;
+}
+:root {
+  --bg: #0B0E0E !important;
+  --panel: #111617 !important;
+  --panel-2: #1B2224 !important;
+  --border: rgba(255, 255, 255, 0.08) !important;
+  --accent: #2DD4BF !important;
+  --accent-2: #34D399 !important;
+  --gold: #FACC15 !important;
+  --text: #F3F4F6 !important;
+  --soft: #8A9498 !important;
+  --emerald-grad: linear-gradient(90deg, #34D399 0%, #0D9488 52%, #064E3B 100%);
+  --dark-card-grad: linear-gradient(90deg, #272E31 0%, #1B2123 100%);
+}
+* { font-family: 'XMArabic', 'XMEnglish', system-ui, sans-serif !important; }
+html, body, .app {
+  background-color: #0B0E0E !important;
+  background-image:
+    radial-gradient(circle at 8% 6%, rgba(45, 212, 191, 0.14), transparent 36%),
+    radial-gradient(circle at 92% 94%, rgba(16, 185, 129, 0.10), transparent 40%) !important;
+  color: #F3F4F6 !important;
+}
+.left-bar, .right-panel {
+  background: rgba(14, 19, 20, 0.96) !important;
+  border-color: rgba(255,255,255,0.08) !important;
+}
+.ico-btn { border-radius: 10px !important; color: #94A0A5 !important; }
+.ico-btn.active {
+  background: rgba(45, 212, 191, 0.18) !important;
+  color: #2DD4BF !important;
+  box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.4) !important;
+}
+.brand-badge { color: #FFFFFF !important; text-shadow: 0 0 12px rgba(45, 212, 191, 0.6) !important; }
+.top-workspace { background: transparent !important; }
+#stage-canvas {
+  border-radius: 12px !important;
+  border: 1px solid rgba(45,212,191,0.16) !important;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.72) !important;
+}
+.rp-export-btn { background: #FFFFFF !important; color: #0B0E0E !important; border-radius: 9px !important; }
+.km-wheel {
+  background: radial-gradient(circle, #1E2729 0%, #101617 74%) !important;
+  border: 1.5px solid rgba(45, 212, 191, 0.22) !important;
+}
+.w-center { background: var(--emerald-grad) !important; color: #0B0E0E !important; border: none !important; }
+.wf-play-btn { background: var(--emerald-grad) !important; color: #FFFFFF !important; border-radius: 11px !important; }
+.timeline-wrap { background: #0D1112 !important; border-top: 1px solid rgba(255,255,255,0.07) !important; }
+.tl-ruler-bar { background: #111617 !important; }
+.tl-time-badge {
+  background: rgba(45, 212, 191, 0.24) !important;
+  color: #5EEAD4 !important;
+  border: 1px solid rgba(45, 212, 191, 0.5) !important;
+  border-radius: 7px !important;
+}
+.tl-track { height: 38px !important; margin-bottom: 6px !important; background: rgba(255,255,255,0.02) !important; border-radius: 10px !important; }
+.tl-clip {
+  border-radius: 11px !important;
+  background: var(--dark-card-grad) !important;
+  border: 1px solid rgba(255,255,255,0.09) !important;
+  color: #F3F4F6 !important;
+}
+.tl-clip.type-vault {
+  background: linear-gradient(90deg, #132C2C 0%, #0D1F21 100%) !important;
+  border-color: rgba(45, 212, 191, 0.42) !important;
+}
+.tl-clip.type-vault.vcat-backdrop {
+  background: linear-gradient(90deg, #1C262B 0%, #11191D 100%) !important;
+  border-color: rgba(94, 234, 212, 0.35) !important;
+}
+.vault-chip-btn {
+  margin-left: auto;
+  background: rgba(45, 212, 191, 0.20);
+  color: #5EEAD4;
+  border: 1px solid rgba(45, 212, 191, 0.55);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 9.5px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.tl-clip.selected {
+  background: var(--emerald-grad) !important;
+  color: #FFFFFF !important;
+  border: 1.5px solid #5EEAD4 !important;
+}
+.trim-h { background: #FFFFFF !important; width: 12px !important; }
+.playhead { background: #2DD4BF !important; width: 1.5px !important; box-shadow: 0 0 10px rgba(45,212,191,0.9) !important; }
+.playhead::before {
+  content: ''; position: absolute; top: -6px; left: 50%; transform: translateX(-50%);
+  width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #2DD4BF;
+}
+.modal-box { background: #111617 !important; border: 1px solid rgba(45,212,191,0.24) !important; border-radius: 18px !important; }
+.modal-h { background: #171E20 !important; }
+.modal-h strong { color: #2DD4BF !important; }
+.btn.primary { background: var(--emerald-grad) !important; color: #FFFFFF !important; }
+#toast { background: #FFFFFF !important; color: #0B0E0E !important; }
+
+/* === تنسيق الخزنة المرئية بالمربعات الحية === */
+.vs-modal-wide { max-width: 720px !important; width: 94vw !important; max-height: 92vh !important; }
+.vs-h-btn { width: 28px !important; height: 28px !important; color: #94A0A5 !important; }
+.vs-h-btn:active { color: #FFFFFF !important; }
+.vs-count-pill {
+  background: rgba(45,212,191,0.16); color: #5EEAD4; border: 1px solid rgba(45,212,191,0.35);
+  border-radius: 99px; padding: 1px 7px; font-size: 10px; font-weight: 800;
+}
+.vs-search-wrap {
+  display: flex; align-items: center; gap: 6px;
+  background: #0A0E0F; border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 10px; padding: 0 10px; height: 32px; width: 175px; flex-shrink: 0;
+}
+.vs-search-wrap input {
+  background: transparent; border: none; color: #F3F4F6; font-size: 11px; width: 100%; font-weight: 700;
+}
+.vs-pill { display: inline-flex !important; align-items: center; gap: 4px; padding: 5px 9px !important; }
+.xm-cat-on { background: var(--emerald-grad) !important; color: #FFFFFF !important; border-color: #5EEAD4 !important; }
+
+.vs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  gap: 9px;
+  max-height: 54vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+.vs-empty {
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 28px 14px; background: #0A0E0F; border: 1px dashed rgba(45,212,191,0.28); border-radius: 14px; text-align: center;
+}
+.vs-card {
+  background: #0D1214;
+  border: 1px solid rgba(45,212,191,0.18);
+  border-radius: 13px;
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.14s, border-color 0.16s, box-shadow 0.16s;
+}
+.vs-card:active { transform: scale(0.96); border-color: #2DD4BF; box-shadow: 0 0 16px rgba(45,212,191,0.28); }
+.vs-card-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: #090D0E;
+  overflow: hidden;
+}
+.vs-thumb-cv { width: 100%; height: 100%; display: block; object-fit: cover; }
+.vs-card-cat {
+  position: absolute; top: 6px; left: 6px;
+  width: 22px; height: 22px; border-radius: 7px;
+  background: rgba(11,14,14,0.76); border: 1px solid rgba(45,212,191,0.35);
+  color: #5EEAD4; display: flex; align-items: center; justify-content: center;
+}
+.vs-card-foot {
+  padding: 6px 8px;
+  display: flex; flex-direction: column; gap: 1px;
+  background: #12181A; border-top: 1px solid rgba(255,255,255,0.06);
+}
+.vs-card-name { font-size: 11px; font-weight: 900; color: #F3F4F6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-card-sub { font-size: 9px; color: #8A9498; }
+
+.vs-detail-layout { display: grid; grid-template-columns: 185px 1fr; gap: 12px; align-items: stretch; }
+@media (max-width: 520px) { .vs-detail-layout { grid-template-columns: 1fr; } }
+.vs-detail-preview-box {
+  background: #080B0C; border: 1px solid rgba(45,212,191,0.25); border-radius: 14px;
+  overflow: hidden; display: flex; flex-direction: column;
+}
+#vs-detail-cv { width: 100%; aspect-ratio: 1 / 1; display: block; }
+.vs-prog-track { height: 3px; background: rgba(255,255,255,0.08); width: 100%; }
+.vs-prog-fill { height: 100%; width: 0%; background: var(--emerald-grad); }
+.vs-detail-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.vp-meta-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #0A0E0F; border: 1px solid rgba(255,255,255,0.09);
+  color: #D1D5DB; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 8px;
+}
+.vs-cmd-box {
+  display: flex; align-items: center; gap: 6px;
+  background: #080B0C; border: 1px solid rgba(250,204,21,0.22);
+  border-radius: 9px; padding: 6px 9px; direction: ltr; overflow: hidden;
+}
+.vs-cmd-box code { font-size: 10.5px; color: #5EEAD4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-del-btn { color: #F87171 !important; border-color: rgba(248,113,113,0.3) !important; }
+.vs-del-btn.danger-confirm { background: #DC2626 !important; color: #FFFFFF !important; border-color: #F87171 !important; }
+
+#xm-video-splash {
+  position: fixed; inset: 0; z-index: 2147483647; background: #0B0E0E;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 1; transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#xm-video-splash.xm-fade-out { opacity: 0; pointer-events: none; }
+#xm-video-splash video { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.15s ease; }
+#xm-video-splash video.playing { opacity: 1; }
+#xm-video-splash video::-webkit-media-controls,
+#xm-video-splash video::-webkit-media-controls-start-playback-button { display: none !important; -webkit-appearance: none; }
+</style>
+
+<script src="x-core-pro.js"></script>
+<script src="x-pro-license.js"></script>
+<script src="x-guide-tour.js"></script>
+<link rel="stylesheet" href="x-fonts-tajawal.css">
+<script src="x-speed-and-motions.js"></script>
+<script src="x-ai-prompts.js"></script>
+<script src="x-newproj-reset.js"></script>
+<script src="x-native-bridge.js"></script>
+</body>
+</html>
