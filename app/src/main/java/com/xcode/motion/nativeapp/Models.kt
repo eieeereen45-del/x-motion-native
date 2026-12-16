@@ -106,7 +106,7 @@ ${buildProjectMap()}
 
     fun toJson(): String {
         val root = JSONObject()
-        root.put("format", "x$_native")
+        root.put("format", "x" + '$' + "_native")
         root.put("version", 2)
         root.put("ratioIdx", ratioIdx)
         root.put("duration", duration.toDouble())

@@ -59,39 +59,42 @@ class NativeExportEngine(private val context: Context) {
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 }
 
-                encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                inputSurface = encoder.createInputSurface()
-                encoder.start()
+                val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                encoder = enc
+                enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                val surf = enc.createInputSurface()
+                inputSurface = surf
+                enc.start()
 
-                muxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                val mx = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                muxer = mx
                 var trackIndex = -1
                 val info = MediaCodec.BufferInfo()
                 var outFrameIdx = 0L
                 var useHwCanvas = true
 
                 fun drain(eos: Boolean) {
-                    if (eos) encoder.signalEndOfInputStream()
+                    if (eos) enc.signalEndOfInputStream()
                     while (true) {
-                        val outIdx = encoder.dequeueOutputBuffer(info, if (eos) 12_000L else 0L)
+                        val outIdx = enc.dequeueOutputBuffer(info, if (eos) 12_000L else 0L)
                         when {
                             outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!eos) return
                             outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                                trackIndex = muxer.addTrack(encoder.outputFormat)
-                                muxer.start()
+                                trackIndex = mx.addTrack(enc.outputFormat)
+                                mx.start()
                                 muxerStarted = true
                             }
                             outIdx >= 0 -> {
-                                val buf = encoder.getOutputBuffer(outIdx)
+                                val buf = enc.getOutputBuffer(outIdx)
                                 if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0
                                 if (info.size > 0 && muxerStarted && buf != null) {
                                     buf.position(info.offset)
                                     buf.limit(info.offset + info.size)
                                     info.presentationTimeUs = outFrameIdx * frameDurUs
-                                    muxer.writeSampleData(trackIndex, buf, info)
+                                    mx.writeSampleData(trackIndex, buf, info)
                                     outFrameIdx++
                                 }
-                                encoder.releaseOutputBuffer(outIdx, false)
+                                enc.releaseOutputBuffer(outIdx, false)
                                 if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
                             }
                         }
@@ -104,17 +107,17 @@ class NativeExportEngine(private val context: Context) {
                     val curT = f.toFloat() / fps.toFloat()
 
                     val canvas: Canvas = if (useHwCanvas) {
-                        try { inputSurface.lockHardwareCanvas() }
+                        try { surf.lockHardwareCanvas() }
                         catch (_: Throwable) {
                             useHwCanvas = false
-                            inputSurface.lockCanvas(null)
+                            surf.lockCanvas(null)
                         }
                     } else {
-                        inputSurface.lockCanvas(null)
+                        surf.lockCanvas(null)
                     }
 
                     StageRenderer.render(canvas, outW, outH, state, curT, forExport = true)
-                    inputSurface.unlockCanvasAndPost(canvas)
+                    surf.unlockCanvasAndPost(canvas)
                     drain(false)
 
                     if (f % 10 == 0 || f == totalFrames - 1) {
@@ -127,11 +130,11 @@ class NativeExportEngine(private val context: Context) {
                 }
 
                 drain(true)
-                try { encoder.stop(); encoder.release() } catch (_: Exception) {}
+                try { enc.stop(); enc.release() } catch (_: Exception) {}
                 encoder = null
-                try { inputSurface.release() } catch (_: Exception) {}
+                try { surf.release() } catch (_: Exception) {}
                 inputSurface = null
-                try { if (muxerStarted) muxer.stop(); muxer.release() } catch (_: Exception) {}
+                try { if (muxerStarted) mx.stop(); mx.release() } catch (_: Exception) {}
                 muxer = null
 
                 val savedPath = publishToGallery(tempFile, fileName)
