@@ -32,5 +32,6 @@ android {
 }
 
 dependencies {
+    implementation("app.cash.quickjs:quickjs-android:0.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
 }

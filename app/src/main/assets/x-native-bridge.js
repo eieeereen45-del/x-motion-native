@@ -1,4 +1,4 @@
-/* === x$ Native Hybrid Bridge v10 (Decoupled 120Hz Native Clock + Zero DOM Reflow + Fast Script Preview) === */
+/* === x$ Native Hybrid Bridge v12 (QuickJS + Skia GPU Stage for Live Preview & 100fps Export) === */
 (function () {
   'use strict';
   if (!window.XNative) return;
@@ -6,11 +6,12 @@
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const syncedImages = new Set();
 
-  // 1) إخفاء تايملاين HTML بالكامل (display:none يوقف Layout/Scroll تماماً) إلا أثناء جولة ?
+  // إخفاء كانفاس وتايملاين WebView (شاشة عرض واحدة فقط عبر QuickJS + Skia GPU) وإظهارهما فقط أثناء جولة ?
   const stEl = document.createElement('style');
   stEl.textContent = `
-    #stage-canvas { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }
+    #stage-canvas { visibility: hidden !important; pointer-events: none !important; }
     .timeline-wrap > * { display: none !important; pointer-events: none !important; }
+    body.xm-tour-active #stage-canvas { visibility: visible !important; }
     body.xm-tour-active .timeline-wrap > * { display: block !important; }
     #btn-play-main, .play-btn { transform: translateY(-12px) !important; }
     #toast, .toast { display: none !important; opacity: 0 !important; pointer-events: none !important; }
@@ -21,36 +22,17 @@
     try { window.XNative.showToast(String(msg || '')); } catch (e) {}
   };
 
-  // 2) تعطيل syncScrollToTime أثناء التشغيل لمنع أي إعادة تخطيط قسرية
+  // تعطيل حلقة drawFrame وتحديث التايملاين في WebView أثناء التشغيل (QuickJS + Kotlin يتولّيان 100% من الرسم)
   const origSyncScroll = window.syncScrollToTime;
   window.syncScrollToTime = function () {
     if (!document.body.classList.contains('xm-tour-active')) return;
     if (typeof origSyncScroll === 'function') return origSyncScroll.apply(this, arguments);
   };
 
-  // 3) تسريع رسم السكريبتات أثناء التشغيل فقط بتقليل shadowBlur الثقيل (يُحفظ كاملاً عند الإيقاف والتصدير)
-  const descShadow = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'shadowBlur');
-  if (descShadow && descShadow.set) {
-    Object.defineProperty(CanvasRenderingContext2D.prototype, 'shadowBlur', {
-      get: descShadow.get,
-      set: function (v) {
-        const st = getS();
-        if (st && st.playing && v > 0) {
-          descShadow.set.call(this, 0);
-        } else {
-          descShadow.set.call(this, v);
-        }
-      },
-      configurable: true
-    });
-  }
-
   function silenceAllWebAudio() {
     try { if (window.XTurboAudio && window.XTurboAudio.stopAllAudio) window.XTurboAudio.stopAllAudio(); } catch (e) {}
     try { if (window.XCoreEngine && window.XCoreEngine.AudioEngine) window.XCoreEngine.AudioEngine.stop(); } catch (e) {}
-    try {
-      document.querySelectorAll('audio, video').forEach(el => { if (!el.paused) el.pause(); });
-    } catch (e) {}
+    try { document.querySelectorAll('audio, video').forEach(el => { if (!el.paused) el.pause(); }); } catch (e) {}
   }
 
   function forcePauseWeb() {
@@ -69,10 +51,17 @@
     silenceAllWebAudio();
   }
 
-  function reportTimelineBounds() {
+  function reportLayoutBounds() {
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
+    const stCv = document.getElementById('stage-canvas') || document.querySelector('.stage-wrap');
     const tlEl = document.querySelector('.timeline-wrap');
+    if (stCv) {
+      const r = stCv.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        window.XNative.setStageNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      }
+    }
     if (tlEl) {
       const r = tlEl.getBoundingClientRect();
       if (r.width > 20 && r.height > 20) {
@@ -165,7 +154,6 @@
     return 0;
   }
 
-  // مزامنة خفيفة جداً — تتوقف تماماً أثناء التشغيل حتى لا تزاحم الرسم
   let lastSyncSig = '';
   function syncToNative(force) {
     const st = getS();
@@ -219,31 +207,16 @@
     window.XNative.syncState(json);
   }
 
-  // رسم إطار واحد غير متراكم (Frame Skipping) ليبقى المسرح متزامناً مع ساعة Kotlin 120Hz بدون تباطؤ
-  let rafDrawQueued = false;
-  function requestStageRepaint() {
-    if (rafDrawQueued) return;
-    rafDrawQueued = true;
-    requestAnimationFrame(ts => {
-      rafDrawQueued = false;
-      if (typeof window.drawFrame === 'function') {
-        try { window.drawFrame(ts); } catch (e) {}
-      }
-    });
-  }
-
   window.XNativeBridge = {
     onForcePause() {
       forcePauseWeb();
       syncToNative(true);
     },
-    // يُستدعى من ساعة Kotlin 120Hz أثناء التشغيل أو السحب
     onTimeChanged(sec, isScrub) {
       const st = getS();
       if (!st) return;
       st.time = sec;
       if (isScrub) silenceAllWebAudio();
-      requestStageRepaint();
     },
     onSelectClip(id) {
       const st = getS();
@@ -254,8 +227,21 @@
       } else if (typeof window.updateInspector === 'function') {
         try { window.updateInspector(); } catch (e) {}
       }
-      requestStageRepaint();
-      setTimeout(reportTimelineBounds, 40);
+      setTimeout(reportLayoutBounds, 40);
+    },
+    onClipTransformed(id, nx, ny) {
+      const st = getS();
+      if (!st || !Array.isArray(st.clips)) return;
+      const c = st.clips.find(x => String(x.id) === String(id));
+      if (!c) return;
+      const stageCv = document.getElementById('stage-canvas');
+      const sw = (stageCv && stageCv.width) ? stageCv.width : 960;
+      const sh = (stageCv && stageCv.height) ? stageCv.height : 540;
+      c.x = nx * sw;
+      c.y = ny * sh;
+      if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
+        window.XAutosave.saveNow(false);
+      }
     },
     onClipTiming(id, startSec, durSec, offsetSec) {
       const st = getS();
@@ -268,7 +254,6 @@
       c.inPoint = c.offset;
       c._tlCommitted = true;
       if (c.start + c.dur + 2 > (st.duration || 20)) st.duration = c.start + c.dur + 2;
-      requestStageRepaint();
       if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
         window.XAutosave.saveNow(false);
       }
@@ -293,20 +278,20 @@
     }
   };
 
-  // نافذة التصدير العتادي 80fps بخط Tajawal
+  // نافذة التصدير العتادي 100fps (QuickJS + MediaCodec Surface)
   const expModal = document.createElement('div');
   expModal.id = 'xm-native-exp-modal';
   expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:Tajawal,sans-serif;';
   expModal.innerHTML = `
     <div style="width:min(90vw,360px);background:#101517;border:1px solid rgba(52,211,153,0.45);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,0.8);">
       <div style="display:flex;align-items:center;justify-content:space-between;">
-        <strong style="color:#34D399;font-size:14px;">تصدير عتادي أصلي (MediaCodec Surface)</strong>
+        <strong style="color:#34D399;font-size:14px;">تصدير عتادي QuickJS + MediaCodec</strong>
         <button id="xnb-close" style="background:none;border:none;color:#94A3B8;font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div id="xnb-pick" style="display:flex;flex-direction:column;gap:8px;">
-        <button data-exp="60,1080,12000000" style="padding:11px;border-radius:10px;border:1px solid #34D399;background:rgba(52,211,153,0.16);color:#A7F3D0;font-weight:800;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 60fps (عتادي 80fps)</button>
+        <button data-exp="60,1080,12000000" style="padding:11px;border-radius:10px;border:1px solid #34D399;background:rgba(52,211,153,0.16);color:#A7F3D0;font-weight:800;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 60fps (عتادي QuickJS)</button>
         <button data-exp="30,1080,8000000" style="padding:11px;border-radius:10px;border:1px solid #2DD4BF;background:rgba(45,212,191,0.12);color:#E2E8F0;font-weight:700;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 30fps (متوازن وسريع)</button>
-        <button data-exp="30,720,5000000" style="padding:10px;border-radius:10px;border:1px solid #233336;background:#141B1D;color:#CBD5E1;font-weight:700;font-size:12px;cursor:pointer;text-align:right;">HD 720p · 30fps (حجم خفيف)</button>
+        <button data-exp="30,720,5000000" style="padding:10px;border-radius:10px;border:1px solid #233336;background:#141B1D;color:#CBD5E1;font-weight:700;font-size:12px;cursor:pointer;text-align:right;">HD 720p · 30fps (فائق السرعة)</button>
       </div>
       <div id="xnb-prog" style="display:none;flex-direction:column;gap:10px;align-items:center;">
         <div style="width:100%;height:8px;background:#1E293B;border-radius:99px;overflow:hidden;">
@@ -329,20 +314,20 @@
       expModal.querySelector('#xnb-pick').style.display = 'none';
       expModal.querySelector('#xnb-prog').style.display = 'flex';
       document.getElementById('xnb-bar').style.width = '0%';
-      document.getElementById('xnb-stat').textContent = 'تشغيل مشفّر MediaCodec...';
+      document.getElementById('xnb-stat').textContent = 'تشغيل QuickJS + MediaCodec...';
       window.XNative.startExport(fps, shortSide, br);
     };
   });
 
-  // اعتراض زر التشغيل وزر التصدير لتشغيل ساعة Kotlin 120Hz المستقلة
   window.addEventListener('click', (e) => {
     const expBtn = e.target && e.target.closest ? e.target.closest('#btn-export, .export-btn') : null;
     if (expBtn) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const st = getS();
-      if (!st || !Array.isArray(st.clips) || !st.clips.length) {
-        window.toast('أضف طبقة واحدة على الأقل قبل التصدير');
+      const hasKs = (() => { try { return JSON.parse(localStorage.getItem('x_key_scripts_v1') || '[]').some(x => x.enabled && x.code); } catch (e) { return false; } })();
+      if ((!st || !Array.isArray(st.clips) || !st.clips.length) && !hasKs) {
+        window.toast('أضف طبقة أو سكريبت واحد على الأقل قبل التصدير');
         return;
       }
       forcePauseWeb();
@@ -371,17 +356,19 @@
       return;
     }
 
-    setTimeout(() => { checkModals(); syncToNative(false); }, 80);
+    setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(false); }, 80);
   }, true);
 
-  window.addEventListener('resize', () => { reportTimelineBounds(); checkModals(); });
-  // فحص خفيف كل 600ms فقط عندما لا يكون التطبيق في وضع التشغيل
+  window.addEventListener('resize', () => { reportLayoutBounds(); checkModals(); });
   setInterval(() => {
     checkModals();
     const st = getS();
-    if (!st || !st.playing) syncToNative(false);
-  }, 600);
+    if (!st || !st.playing) {
+      reportLayoutBounds();
+      syncToNative(false);
+    }
+  }, 550);
 
-  setTimeout(() => { checkModals(); reportTimelineBounds(); syncToNative(true); requestStageRepaint(); }, 300);
-  setTimeout(() => { checkModals(); reportTimelineBounds(); syncToNative(true); }, 1000);
+  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 300);
+  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 1000);
 })();

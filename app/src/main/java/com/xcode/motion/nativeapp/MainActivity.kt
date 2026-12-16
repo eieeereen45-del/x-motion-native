@@ -22,6 +22,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
 
@@ -33,8 +35,14 @@ class MainActivity : Activity() {
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    // خيط QuickJS مخصص للمعاينة الحية (لا يحجز خيط الواجهة أبداً)
+    private val previewExecutor = Executors.newSingleThreadExecutor()
+    private val previewQjs = QuickJsCanvasEngine()
+    private val evalQueued = AtomicBoolean(false)
+
     private lateinit var rootFrame: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var stageView: NativeStageView
     private lateinit var timelineView: NativeTimelineView
     private lateinit var toastView: TextView
 
@@ -43,10 +51,8 @@ class MainActivity : Activity() {
     private var exporter: NativeExportEngine? = null
     private var hideToastRunnable: Runnable? = null
 
-    // ساعة تشغيل أصلية 120Hz منفصلة تماماً عن حمل WebView
     private var playStartNanos = 0L
     private var playStartSec = 0f
-    private var lastJsPushNanos = 0L
 
     private val frameCb = object : Choreographer.FrameCallback {
         override fun doFrame(nanos: Long) {
@@ -63,15 +69,36 @@ class MainActivity : Activity() {
                 playStartSec = 0f
             }
             state.time = nextT
-            // تحديث التايملاين الأصلي بسرعة الشاشة الكاملة 60-120Hz
             timelineView.syncFromEngine()
-
-            // إبلاغ مسرح WebView بالزمن الحقيقي كل ~33ms فقط لمنع اختناق الجسر
-            if (nanos - lastJsPushNanos >= 33_000_000L) {
-                lastJsPushNanos = nanos
-                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($nextT, false)")
-            }
+            requestStageRender()
             Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun requestStageRender() {
+        val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() }
+        if (!hasScripts) {
+            stageView.latestFrame = null
+            stageView.invalidate()
+            return
+        }
+        if (!evalQueued.compareAndSet(false, true)) return
+        val tSnap = state.time
+        val wSnap = stageView.width.takeIf { it > 20 } ?: 960
+        val hSnap = stageView.height.takeIf { it > 20 } ?: 540
+        val scriptsSnap = state.scripts.map { it.copy() }
+        val clipsJson = QuickJsCanvasEngine.buildClipsJson(state, wSnap, hSnap)
+
+        previewExecutor.execute {
+            try {
+                if (previewQjs.ensureLoaded(scriptsSnap)) {
+                    val decoded = previewQjs.evaluateFrame(tSnap, wSnap, hSnap, clipsJson)
+                    stageView.latestFrame = decoded
+                    stageView.postInvalidate()
+                }
+            } finally {
+                evalQueued.set(false)
+            }
         }
     }
 
@@ -79,7 +106,6 @@ class MainActivity : Activity() {
         state.time = fromSec.coerceIn(0f, state.duration)
         state.playing = true
         playStartNanos = 0L
-        lastJsPushNanos = 0L
         Choreographer.getInstance().removeFrameCallback(frameCb)
         Choreographer.getInstance().postFrameCallback(frameCb)
     }
@@ -101,6 +127,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
+        // 1) الطبقة الأساسية: واجهة x$ الأصلية (أزرار + خزنة + محرر + نوافذ)
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -161,6 +188,17 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
+        // 2) مسرح QuickJS + Skia GPU الوحيد (معاينة حية 60-120fps)
+        stageView = NativeStageView(this, state) {
+            requestStageRender()
+            val c = state.selectedClip()
+            if (c != null) {
+                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y})")
+            }
+        }.apply { visibility = View.INVISIBLE }
+        rootFrame.addView(stageView, FrameLayout.LayoutParams(1, 1))
+
+        // 3) التايملاين الأصلي 120Hz
         timelineView = NativeTimelineView(
             context = this,
             state = state,
@@ -170,23 +208,23 @@ class MainActivity : Activity() {
             },
             onScrub = { sec ->
                 stopNativeClock()
-                val now = System.nanoTime()
-                if (now - lastJsPushNanos >= 28_000_000L) {
-                    lastJsPushNanos = now
-                    evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
-                }
+                requestStageRender()
+                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
             },
             onSelectClip = { id ->
                 state.selectedId = id
+                requestStageRender()
                 val jsId = if (id != null) "'$id'" else "null"
                 evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
             },
             onClipChanged = { c ->
+                requestStageRender()
                 evalJs("window.XNativeBridge && window.XNativeBridge.onClipTiming('${c.id}', ${c.start}, ${c.dur}, ${c.offset})")
             }
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
+        // 4) إشعار x$ العائم بخط Tajawal
         toastView = TextView(this).apply {
             setTextColor(Color.parseColor("#E2F8F3"))
             textSize = 12f
@@ -263,8 +301,25 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setPlaying(play: Boolean, curSec: Float) {
+            runOnUiThread { if (play) startNativeClock(curSec) else stopNativeClock() }
+        }
+
+        @JavascriptInterface
+        fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
             runOnUiThread {
-                if (play) startNativeClock(curSec) else stopNativeClock()
+                val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
+                val rh = rootFrame.height.takeIf { it > 0 } ?: return@runOnUiThread
+                val lp = stageView.layoutParams as FrameLayout.LayoutParams
+                val l = (nl * rw).toInt()
+                val t = (nt * rh).toInt()
+                val w = (nw * rw).toInt().coerceAtLeast(2)
+                val h = (nh * rh).toInt().coerceAtLeast(2)
+                if (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h) {
+                    lp.leftMargin = l; lp.topMargin = t; lp.width = w; lp.height = h
+                    stageView.layoutParams = lp
+                    requestStageRender()
+                }
+                stageView.visibility = if (modalOpen) View.INVISIBLE else View.VISIBLE
             }
         }
 
@@ -291,7 +346,9 @@ class MainActivity : Activity() {
             if (modalOpen == open) return
             modalOpen = open
             runOnUiThread {
-                timelineView.visibility = if (open) View.INVISIBLE else View.VISIBLE
+                val vis = if (open) View.INVISIBLE else View.VISIBLE
+                stageView.visibility = vis
+                timelineView.visibility = vis
             }
         }
 
@@ -304,6 +361,7 @@ class MainActivity : Activity() {
                     bitmapCache[clipId] = bmp
                     runOnUiThread {
                         state.clips.firstOrNull { it.id == clipId }?.bitmap = bmp
+                        requestStageRender()
                     }
                 } catch (_: Exception) {}
             }.start()
@@ -372,6 +430,7 @@ class MainActivity : Activity() {
                     }
 
                     timelineView.invalidate()
+                    requestStageRender()
                 } catch (_: Exception) {}
             }
         }
@@ -438,5 +497,72 @@ class MainActivity : Activity() {
         super.onPause()
         stopNativeClock()
         evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        previewExecutor.execute { previewQjs.close() }
+        previewExecutor.shutdown()
+    }
+}
+
+class NativeStageView(
+    context: Context,
+    private val state: ProjectState,
+    private val onTransform: () -> Unit
+) : View(context) {
+
+    @Volatile var latestFrame: DecodedFrame? = null
+    private val replayer = SkiaCommandReplayer()
+    private val dp = resources.displayMetrics.density
+    private var lastX = 0f
+    private var lastY = 0f
+    private val clipPath = Path()
+    private val rect = RectF()
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.parseColor("#382DD4BF")
+        strokeWidth = 1.2f * dp
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val c = state.selectedClip() ?: return super.onTouchEvent(e)
+        if (c.type == ClipType.AUDIO) return super.onTouchEvent(e)
+        val w = width.toFloat().coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; return true }
+            MotionEvent.ACTION_MOVE -> {
+                c.x = (c.x + (e.x - lastX) / w).coerceIn(-0.5f, 1.5f)
+                c.y = (c.y + (e.y - lastY) / h).coerceIn(-0.5f, 1.5f)
+                lastX = e.x; lastY = e.y
+                onTransform()
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w < 2f || h < 2f) return
+        val radius = 12f * dp
+        rect.set(0f, 0f, w, h)
+
+        clipPath.reset()
+        clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
+
+        val frame = latestFrame
+        canvas.save()
+        canvas.clipPath(clipPath)
+        StageRenderer.render(canvas, width, height, state, state.time, forExport = false, overrides = frame?.overrides)
+        if (frame != null) {
+            replayer.replay(canvas, frame)
+        }
+        canvas.restore()
+
+        canvas.drawRoundRect(rect, radius, radius, framePaint)
     }
 }

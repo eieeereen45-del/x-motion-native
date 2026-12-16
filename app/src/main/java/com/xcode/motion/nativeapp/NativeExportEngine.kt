@@ -3,16 +3,14 @@ package com.xcode.motion.nativeapp
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Canvas
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
-import android.media.MediaMuxer
-import android.media.MediaScannerConnection
+import android.media.*
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -20,9 +18,9 @@ class NativeExportEngine(private val context: Context) {
     @Volatile
     private var cancelled = false
 
-    fun cancel() {
-        cancelled = true
-    }
+    fun cancel() { cancelled = true }
+
+    private data class QueuedFrame(val idx: Int, val t: Float, val decoded: DecodedFrame?)
 
     fun exportMp4(
         state: ProjectState,
@@ -101,10 +99,43 @@ class NativeExportEngine(private val context: Context) {
                     }
                 }
 
+                val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() }
+                val replayer = SkiaCommandReplayer()
+                val queue = ArrayBlockingQueue<QueuedFrame>(3)
+                var producerThread: Thread? = null
+
+                // خيط الإنتاج المتوازي (QuickJS Producer) يعمل بالتوازي التام مع خيط التشفير العتادي
+                if (hasScripts) {
+                    val scriptsSnap = state.scripts.map { it.copy() }
+                    val baseClipsJson = QuickJsCanvasEngine.buildClipsJson(state, outW, outH)
+                    producerThread = Thread {
+                        val qjs = QuickJsCanvasEngine()
+                        try {
+                            qjs.ensureLoaded(scriptsSnap)
+                            for (f in 0 until totalFrames) {
+                                if (cancelled) break
+                                val curT = f.toFloat() / fps.toFloat()
+                                val dec = qjs.evaluateFrame(curT, outW, outH, baseClipsJson)
+                                while (!cancelled && !queue.offer(QueuedFrame(f, curT, dec), 50, TimeUnit.MILLISECONDS)) {}
+                            }
+                        } finally {
+                            qjs.close()
+                        }
+                    }.also { it.start() }
+                }
+
                 val t0 = System.nanoTime()
                 for (f in 0 until totalFrames) {
                     if (cancelled) throw IllegalStateException("تم إلغاء التصدير")
                     val curT = f.toFloat() / fps.toFloat()
+                    val decoded = if (hasScripts) {
+                        var item: QueuedFrame? = null
+                        while (!cancelled && item == null) {
+                            item = queue.poll(50, TimeUnit.MILLISECONDS)
+                        }
+                        if (cancelled) throw IllegalStateException("تم إلغاء التصدير")
+                        item?.decoded
+                    } else null
 
                     val canvas: Canvas = if (useHwCanvas) {
                         try { surf.lockHardwareCanvas() }
@@ -116,7 +147,10 @@ class NativeExportEngine(private val context: Context) {
                         surf.lockCanvas(null)
                     }
 
-                    StageRenderer.render(canvas, outW, outH, state, curT, forExport = true)
+                    StageRenderer.render(canvas, outW, outH, state, curT, forExport = true, overrides = decoded?.overrides)
+                    if (decoded != null) {
+                        replayer.replay(canvas, decoded)
+                    }
                     surf.unlockCanvasAndPost(canvas)
                     drain(false)
 
@@ -129,6 +163,7 @@ class NativeExportEngine(private val context: Context) {
                     }
                 }
 
+                producerThread?.join(2000)
                 drain(true)
                 try { enc.stop(); enc.release() } catch (_: Exception) {}
                 encoder = null

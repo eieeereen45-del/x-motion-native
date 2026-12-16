@@ -10,12 +10,9 @@ object StageRenderer {
     var fontEn: Typeface = Typeface.DEFAULT_BOLD
         private set
 
-    private val arabicRegex = Regex("[\\u0600-\\u06FF]")
     private val bgPaint = Paint().apply { color = Color.BLACK }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-    }
+    private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.parseColor("#2DD4BF")
@@ -23,41 +20,54 @@ object StageRenderer {
     }
 
     fun initFonts(context: Context) {
-        fontAr = tryLoadFont(context, "libs/Tajawal-Bold.ttf") ?: tryLoadFont(context, "libs/Tajawal-Bold.ttf") ?: tryLoadFont(context, "font_ar.otf")
-            ?: tryLoadFont(context, "libs/Cairo.ttf")
+        val tajawalBold = tryLoadFont(context, "libs/Tajawal-Bold.ttf")
+            ?: tryLoadFont(context, "libs/Tajawal-Regular.ttf")
             ?: Typeface.DEFAULT_BOLD
-        fontEn = tryLoadFont(context, "libs/Tajawal-Bold.ttf")
-            ?: fontAr
+        fontAr = tajawalBold
+        fontEn = tajawalBold
     }
 
     private fun tryLoadFont(context: Context, assetPath: String): Typeface? {
-        return try {
-            Typeface.createFromAsset(context.assets, assetPath)
-        } catch (_: Exception) {
-            null
-        }
+        return try { Typeface.createFromAsset(context.assets, assetPath) } catch (_: Exception) { null }
     }
 
-    fun typefaceFor(text: String): Typeface {
-        return if (arabicRegex.containsMatchIn(text)) fontAr else fontEn
-    }
+    fun typefaceFor(text: String): Typeface = fontAr
 
-    fun render(canvas: Canvas, w: Int, h: Int, state: ProjectState, t: Float, forExport: Boolean = false) {
+    fun render(
+        canvas: Canvas,
+        w: Int,
+        h: Int,
+        state: ProjectState,
+        t: Float,
+        forExport: Boolean = false,
+        overrides: List<ClipOverride>? = null
+    ) {
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        val visible = state.clips
-            .filter { it.type != ClipType.AUDIO && t >= it.start && t <= it.start + it.dur && it.opacity > 0.01f }
-            .sortedBy { it.track }
+        val ovMap = if (!overrides.isNullOrEmpty()) overrides.associateBy { it.idx } else null
+        val indexed = state.clips.mapIndexed { idx, clip -> idx to clip }
+            .filter { (idx, c) ->
+                val op = ovMap?.get(idx)?.opacity ?: c.opacity
+                c.type != ClipType.AUDIO && t >= c.start && t <= c.start + c.dur && op > 0.01f
+            }
+            .sortedBy { it.second.track }
 
-        for (c in visible) {
+        for ((idx, c) in indexed) {
+            val ov = ovMap?.get(idx)
+            val cx = (ov?.x ?: c.x) * w
+            val cy = (ov?.y ?: c.y) * h
+            val sc = ov?.scale ?: c.scale
+            val rot = ov?.rot ?: c.rot
+            val op = ov?.opacity ?: c.opacity
+            val col = ov?.color ?: c.color
+            val txt = ov?.text?.ifEmpty { c.text } ?: c.text
+
             canvas.save()
-            val cx = c.x * w
-            val cy = c.y * h
             canvas.translate(cx, cy)
-            canvas.rotate(c.rot)
-            canvas.scale(c.scale, c.scale)
+            canvas.rotate(rot)
+            canvas.scale(sc, sc)
 
-            val alpha = (c.opacity.coerceIn(0f, 1f) * 255).toInt()
+            val alpha = (op.coerceIn(0f, 1f) * 255).toInt()
             var halfW = 100f
             var halfH = 50f
 
@@ -75,10 +85,10 @@ object StageRenderer {
                     }
                 }
                 ClipType.TEXT -> {
-                    val content = c.text.ifEmpty { c.name }
+                    val content = txt.ifEmpty { c.name }
                     val scaleRef = min(w, h) / 540f
-                    txtPaint.typeface = typefaceFor(content)
-                    txtPaint.color = c.color
+                    txtPaint.typeface = fontAr
+                    txtPaint.color = col
                     txtPaint.alpha = alpha
                     txtPaint.textSize = c.fontSize * scaleRef
 
@@ -87,10 +97,10 @@ object StageRenderer {
                     val lineH = (fm.descent - fm.ascent) * 1.15f
                     val totalH = lineH * lines.size
                     var maxW = 40f
-                    lines.forEachIndexed { idx, line ->
+                    lines.forEachIndexed { li, line ->
                         val lw = txtPaint.measureText(line)
                         if (lw > maxW) maxW = lw
-                        val baselineY = -totalH * 0.5f + lineH * idx - fm.ascent
+                        val baselineY = -totalH * 0.5f + lineH * li - fm.ascent
                         canvas.drawText(line, 0f, baselineY, txtPaint)
                     }
                     halfW = maxW * 0.5f + 14f
