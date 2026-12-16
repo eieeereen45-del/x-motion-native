@@ -43,21 +43,64 @@ class MainActivity : Activity() {
     private var exporter: NativeExportEngine? = null
     private var hideToastRunnable: Runnable? = null
 
+    // ساعة تشغيل أصلية 120Hz منفصلة تماماً عن حمل WebView
+    private var playStartNanos = 0L
+    private var playStartSec = 0f
+    private var lastJsPushNanos = 0L
+
+    private val frameCb = object : Choreographer.FrameCallback {
+        override fun doFrame(nanos: Long) {
+            if (!state.playing) return
+            if (playStartNanos == 0L) {
+                playStartNanos = nanos
+                playStartSec = state.time
+            }
+            val elapsed = (nanos - playStartNanos) / 1_000_000_000f
+            var nextT = playStartSec + elapsed
+            if (nextT >= state.duration) {
+                nextT = 0f
+                playStartNanos = nanos
+                playStartSec = 0f
+            }
+            state.time = nextT
+            // تحديث التايملاين الأصلي بسرعة الشاشة الكاملة 60-120Hz
+            timelineView.syncFromEngine()
+
+            // إبلاغ مسرح WebView بالزمن الحقيقي كل ~33ms فقط لمنع اختناق الجسر
+            if (nanos - lastJsPushNanos >= 33_000_000L) {
+                lastJsPushNanos = nanos
+                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($nextT, false)")
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun startNativeClock(fromSec: Float) {
+        state.time = fromSec.coerceIn(0f, state.duration)
+        state.playing = true
+        playStartNanos = 0L
+        lastJsPushNanos = 0L
+        Choreographer.getInstance().removeFrameCallback(frameCb)
+        Choreographer.getInstance().postFrameCallback(frameCb)
+    }
+
+    private fun stopNativeClock() {
+        state.playing = false
+        Choreographer.getInstance().removeFrameCallback(frameCb)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // تحميل خط Tajawal العربي والإنجليزي
         StageRenderer.initFonts(this)
-
         val dp = resources.displayMetrics.density
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الواجهة الأصلية + المسرح الحقيقي الوحيد (يدعم السكريبتات والخزنة وجولة ? بالكامل)
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -118,17 +161,20 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // 2) التايملاين الأصلي 120Hz فقط (فوق .timeline-wrap ويختفي تلقائياً عند فتح النوافذ وجولة ?)
         timelineView = NativeTimelineView(
             context = this,
             state = state,
             onTouchStart = {
-                state.playing = false
+                stopNativeClock()
                 evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
             },
             onScrub = { sec ->
-                state.playing = false
-                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec)")
+                stopNativeClock()
+                val now = System.nanoTime()
+                if (now - lastJsPushNanos >= 28_000_000L) {
+                    lastJsPushNanos = now
+                    evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
+                }
             },
             onSelectClip = { id ->
                 state.selectedId = id
@@ -141,7 +187,6 @@ class MainActivity : Activity() {
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
-        // 3) إشعار x$ العائم فوق كل شيء بخط Tajawal
         toastView = TextView(this).apply {
             setTextColor(Color.parseColor("#E2F8F3"))
             textSize = 12f
@@ -217,10 +262,9 @@ class MainActivity : Activity() {
         fun showToast(msg: String) { showTopToast(msg) }
 
         @JavascriptInterface
-        fun updatePlayhead(sec: Float) {
+        fun setPlaying(play: Boolean, curSec: Float) {
             runOnUiThread {
-                state.time = sec.coerceIn(0f, state.duration)
-                timelineView.syncFromEngine()
+                if (play) startNativeClock(curSec) else stopNativeClock()
             }
         }
 
@@ -272,7 +316,6 @@ class MainActivity : Activity() {
                     val o = JSONObject(json)
                     state.ratioIdx = o.optInt("ratioIdx", 0)
                     state.duration = o.optDouble("duration", 20.0).toFloat().coerceAtLeast(5f)
-                    state.playing = o.optBoolean("playing", false)
                     if (!state.playing) state.time = o.optDouble("time", 0.0).toFloat()
                     state.selectedId = o.optString("selectedId", "").ifEmpty { null }
                     state.pxPerSec = o.optDouble("pxPerSec", 90.0).toFloat().coerceIn(30f, 260f)
@@ -336,7 +379,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun startExport(fps: Int, shortSide: Int, bitrate: Int) {
             runOnUiThread {
-                state.playing = false
+                stopNativeClock()
                 val eng = NativeExportEngine(this@MainActivity)
                 exporter = eng
                 eng.exportMp4(
@@ -393,7 +436,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        state.playing = false
+        stopNativeClock()
         evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
     }
 }
