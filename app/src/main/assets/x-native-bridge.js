@@ -1,4 +1,4 @@
-/* === x$ Native Hybrid Bridge v6 (Top Native Toast + Instant Silence on Scrub + Clean 80fps Export) === */
+/* === x$ Native Hybrid Bridge v7 (Single Exact Stage + Exact Centering + Left/Right Trim Sync) === */
 (function () {
   'use strict';
   if (!window.XNative) return;
@@ -6,24 +6,24 @@
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const syncedImages = new Set();
 
-  // إخفاء إشعار HTML القديم لأن الإشعارات ستظهر الآن في الطبقة العليا فوق العرض
+  // 1) إخفاء كانفاس WebView وتايملاين WebView وإشعار HTML نهائياً (شاشة عرض واحدة فقط)
   const stEl = document.createElement('style');
-  stEl.textContent = '#toast, .toast { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+  stEl.textContent = `
+    #stage-canvas { visibility: hidden !important; pointer-events: none !important; }
+    .timeline-wrap > * { visibility: hidden !important; pointer-events: none !important; }
+    #toast, .toast { display: none !important; opacity: 0 !important; pointer-events: none !important; }
+  `;
   document.head.appendChild(stEl);
 
-  // توجيه جميع إشعارات التطبيق إلى الإشعار الأصلي العائم فوق المسرح
   window.toast = function (msg) {
     try { window.XNative.showToast(String(msg || '')); } catch (e) {}
   };
 
-  // إيقاف فوري وشامل للتشغيل وكل مصادر الصوت في WebView (لمنع أي صوت مزعج أثناء السحب)
   function silenceAllWebAudio() {
     try { if (window.XTurboAudio && window.XTurboAudio.stopAllAudio) window.XTurboAudio.stopAllAudio(); } catch (e) {}
     try { if (window.XCoreEngine && window.XCoreEngine.AudioEngine) window.XCoreEngine.AudioEngine.stop(); } catch (e) {}
     try {
-      document.querySelectorAll('audio, video').forEach(el => {
-        if (!el.paused) el.pause();
-      });
+      document.querySelectorAll('audio, video').forEach(el => { if (!el.paused) el.pause(); });
     } catch (e) {}
   }
 
@@ -43,7 +43,6 @@
     silenceAllWebAudio();
   }
 
-  // إرسال أبعاد المسرح والتايملاين كنسب دقيقة
   function reportLayoutBounds() {
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
@@ -64,7 +63,6 @@
     }
   }
 
-  // كشف السبلاش والنوافذ المنبثقة لإخفاء الطبقة الأصلية مؤقتاً
   function checkModals() {
     let open = false;
     const vw = window.innerWidth || 1;
@@ -142,14 +140,9 @@
       playing: !!st.playing,
       clips: st.clips.map(c => {
         if (c.type === 'image' || c.type === 'video' || c._isVault) uploadClipImageOnce(c);
-        // في x$ قد يكون x,y إزاحة من المنتصف (0,0 = منتصف المسرح) أو نسبة 0..1
-        let nx = 0.5, ny = 0.5;
-        if (typeof c.x === 'number' && isFinite(c.x)) {
-          nx = (Math.abs(c.x) <= 1.2 && c.x >= 0) ? (c.x === 0 ? 0.5 : c.x) : (0.5 + c.x / sw);
-        }
-        if (typeof c.y === 'number' && isFinite(c.y)) {
-          ny = (Math.abs(c.y) <= 1.2 && c.y >= 0) ? (c.y === 0 ? 0.5 : c.y) : (0.5 + c.y / sh);
-        }
+        // في x$ إحداثيات c.x و c.y هي بكسل على stage-canvas حيث (sw/2, sh/2) = المنتصف بالضبط
+        const nx = (typeof c.x === 'number' && isFinite(c.x)) ? (c.x / sw) : 0.5;
+        const ny = (typeof c.y === 'number' && isFinite(c.y)) ? (c.y / sh) : 0.5;
         return {
           id: String(c.id),
           num: Number(c.num || 1),
@@ -204,14 +197,31 @@
       }
       setTimeout(reportLayoutBounds, 40);
     },
-    onClipTransformed(id, nx, ny, startSec) {
+    onClipTransformed(id, nx, ny) {
       const st = getS();
       if (!st || !Array.isArray(st.clips)) return;
       const c = st.clips.find(x => String(x.id) === String(id));
       if (!c) return;
-      if (nx >= 0) c.x = nx;
-      if (ny >= 0) c.y = ny;
-      if (startSec >= 0) c.start = startSec;
+      const stageCv = document.getElementById('stage-canvas');
+      const sw = (stageCv && stageCv.width) ? stageCv.width : 960;
+      const sh = (stageCv && stageCv.height) ? stageCv.height : 540;
+      c.x = nx * sw;
+      c.y = ny * sh;
+      if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
+        window.XAutosave.saveNow(false);
+      }
+    },
+    onClipTiming(id, startSec, durSec, offsetSec) {
+      const st = getS();
+      if (!st || !Array.isArray(st.clips)) return;
+      const c = st.clips.find(x => String(x.id) === String(id));
+      if (!c) return;
+      c.start = Number(startSec);
+      c.dur = Math.max(0.2, Number(durSec));
+      c.offset = Math.max(0, Number(offsetSec));
+      c.inPoint = c.offset;
+      c._tlCommitted = true;
+      if (c.start + c.dur + 2 > (st.duration || 20)) st.duration = c.start + c.dur + 2;
       if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
         window.XAutosave.saveNow(false);
       }
@@ -239,7 +249,7 @@
   // نافذة التصدير العتادي 80fps بنفس هوية x$
   const expModal = document.createElement('div');
   expModal.id = 'xm-native-exp-modal';
-  expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:Tajawal,sans-serif;';
+  expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:XMArabic,Tajawal,sans-serif;';
   expModal.innerHTML = `
     <div style="width:min(90vw,360px);background:#101517;border:1px solid rgba(52,211,153,0.45);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;color:#fff;box-shadow:0 20px 50px rgba(0,0,0,0.8);">
       <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -277,7 +287,6 @@
     };
   });
 
-  // اعتراض زر التصدير على مستوى window قبل أي مستمع آخر
   window.addEventListener('click', (e) => {
     const expBtn = e.target && e.target.closest ? e.target.closest('#btn-export, .export-btn') : null;
     if (expBtn) {

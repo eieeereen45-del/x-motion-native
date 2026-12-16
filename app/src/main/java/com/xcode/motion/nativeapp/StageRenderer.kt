@@ -1,19 +1,45 @@
 package com.xcode.motion.nativeapp
 
+import android.content.Context
 import android.graphics.*
 import kotlin.math.min
 
 object StageRenderer {
+    var fontAr: Typeface = Typeface.DEFAULT_BOLD
+        private set
+    var fontEn: Typeface = Typeface.DEFAULT_BOLD
+        private set
+
+    private val arabicRegex = Regex("[\\u0600-\\u06FF]")
     private val bgPaint = Paint().apply { color = Color.BLACK }
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
     }
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.parseColor("#FACC15")
+        color = Color.parseColor("#2DD4BF")
         strokeWidth = 3f
+    }
+
+    fun initFonts(context: Context) {
+        fontAr = tryLoadFont(context, "font_ar.otf")
+            ?: tryLoadFont(context, "libs/Cairo.ttf")
+            ?: Typeface.DEFAULT_BOLD
+        fontEn = tryLoadFont(context, "font_en.ttf")
+            ?: fontAr
+    }
+
+    private fun tryLoadFont(context: Context, assetPath: String): Typeface? {
+        return try {
+            Typeface.createFromAsset(context.assets, assetPath)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun typefaceFor(text: String): Typeface {
+        return if (arabicRegex.containsMatchIn(text)) fontAr else fontEn
     }
 
     fun render(canvas: Canvas, w: Int, h: Int, state: ProjectState, t: Float, forExport: Boolean = false) {
@@ -32,40 +58,43 @@ object StageRenderer {
             canvas.scale(c.scale, c.scale)
 
             val alpha = (c.opacity.coerceIn(0f, 1f) * 255).toInt()
-            var halfW = 120f
-            var halfH = 60f
+            var halfW = 100f
+            var halfH = 50f
 
             when (c.type) {
                 ClipType.IMAGE, ClipType.VIDEO -> {
                     val bmp = c.bitmap
                     if (bmp != null && !bmp.isRecycled) {
-                        val fit = min((w * 0.72f) / bmp.width, (h * 0.72f) / bmp.height)
+                        val fit = min((w * 0.70f) / bmp.width, (h * 0.70f) / bmp.height)
                         val dw = bmp.width * fit
                         val dh = bmp.height * fit
                         halfW = dw * 0.5f
                         halfH = dh * 0.5f
                         bmpPaint.alpha = alpha
-                        val dst = RectF(-halfW, -halfH, halfW, halfH)
-                        canvas.drawBitmap(bmp, null, dst, bmpPaint)
+                        canvas.drawBitmap(bmp, null, RectF(-halfW, -halfH, halfW, halfH), bmpPaint)
                     }
                 }
                 ClipType.TEXT -> {
+                    val content = c.text.ifEmpty { c.name }
                     val scaleRef = min(w, h) / 540f
+                    txtPaint.typeface = typefaceFor(content)
                     txtPaint.color = c.color
                     txtPaint.alpha = alpha
                     txtPaint.textSize = c.fontSize * scaleRef
-                    val lines = c.text.ifEmpty { c.name }.split("\n")
-                    val lineH = txtPaint.textSize * 1.25f
+
+                    val lines = content.split("\n")
+                    val fm = txtPaint.fontMetrics
+                    val lineH = (fm.descent - fm.ascent) * 1.15f
                     val totalH = lineH * lines.size
-                    var maxW = 60f
+                    var maxW = 40f
                     lines.forEachIndexed { idx, line ->
                         val lw = txtPaint.measureText(line)
                         if (lw > maxW) maxW = lw
-                        val yPos = -totalH * 0.5f + lineH * (idx + 0.78f)
-                        canvas.drawText(line, 0f, yPos, txtPaint)
+                        val baselineY = -totalH * 0.5f + lineH * idx - fm.ascent
+                        canvas.drawText(line, 0f, baselineY, txtPaint)
                     }
-                    halfW = maxW * 0.5f + 16f
-                    halfH = totalH * 0.5f + 12f
+                    halfW = maxW * 0.5f + 14f
+                    halfH = totalH * 0.5f + 10f
                 }
                 ClipType.AUDIO -> {}
             }

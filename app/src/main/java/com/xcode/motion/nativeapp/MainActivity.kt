@@ -22,7 +22,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.min
 
 class MainActivity : Activity() {
 
@@ -67,13 +66,16 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        // تحميل خطوط x$ العربية والإنجليزية الأصلية
+        StageRenderer.initFonts(this)
+
         val dp = resources.displayMetrics.density
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الطبقة الأساسية: واجهة x$ الأصلية بالكامل
+        // 1) الطبقة الأساسية: واجهة x$ الأصلية
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -134,17 +136,17 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // 2) الطبقة العلوية للمسرح الأصلي (GPU) بحواف دائرية مدمجة
+        // 2) المسرح الأصلي الوحيد (مطابق تماماً لمكان #stage-canvas بالبكسل)
         stageView = NativeStageView(this, state) {
             stageView.invalidate()
             val c = state.selectedClip()
             if (c != null) {
-                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y}, -1)")
+                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y})")
             }
         }.apply { visibility = View.INVISIBLE }
         rootFrame.addView(stageView, FrameLayout.LayoutParams(1, 1))
 
-        // 3) الطبقة العلوية للتايملاين الأصلي (120Hz) مع إيقاف فوري عند أول لمسة
+        // 3) التايملاين الأصلي 120Hz (مع تمديد وتقصير الأطراف)
         timelineView = NativeTimelineView(
             context = this,
             state = state,
@@ -163,21 +165,18 @@ class MainActivity : Activity() {
                 val jsId = if (id != null) "'$id'" else "null"
                 evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
             },
-            onClipMoved = {
+            onClipChanged = { c ->
                 stageView.invalidate()
-                val c = state.selectedClip()
-                if (c != null) {
-                    evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', -1, -1, ${c.start})")
-                }
+                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTiming('${c.id}', ${c.start}, ${c.dur}, ${c.offset})")
             }
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
-        // 4) الطبقة الأعلى دائماً: إشعار x$ العائم فوق العرض والتايملاين
+        // 4) إشعار x$ العائم فوق كل شيء بخط XMArabic
         toastView = TextView(this).apply {
             setTextColor(Color.parseColor("#E2F8F3"))
             textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = StageRenderer.fontAr
             setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#E610181A"))
@@ -254,9 +253,7 @@ class MainActivity : Activity() {
 
     inner class XNativeBridgeJs {
         @JavascriptInterface
-        fun showToast(msg: String) {
-            showTopToast(msg)
-        }
+        fun showToast(msg: String) { showTopToast(msg) }
 
         @JavascriptInterface
         fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
@@ -420,9 +417,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun cancelExport() {
-            exporter?.cancel()
-        }
+        fun cancelExport() { exporter?.cancel() }
     }
 
     inner class LegacyNativeBridgeJs {
@@ -435,9 +430,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun toast(msg: String) {
-            showTopToast(msg)
-        }
+        fun toast(msg: String) { showTopToast(msg) }
 
         @JavascriptInterface
         fun saveBase64Chunk(folder: String, fileName: String, b64: String, append: Boolean): String {
@@ -461,7 +454,7 @@ class MainActivity : Activity() {
     }
 }
 
-// المسرح الأصلي بحواف دائرية 12dp وإطار زمردي مدمج مع واجهة x$
+// يملأ بالضبط نفس حدود #stage-canvas بدون تصغير إضافي وبحواف دائرية 12dp
 class NativeStageView(
     context: Context,
     private val state: ProjectState,
@@ -472,37 +465,24 @@ class NativeStageView(
     private var lastX = 0f
     private var lastY = 0f
     private val clipPath = Path()
+    private val rect = RectF()
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.parseColor("#332DD4BF")
+        color = Color.parseColor("#382DD4BF")
         strokeWidth = 1.2f * dp
-    }
-
-    private fun computeStageRect(): RectF {
-        val r = state.currentRatio
-        val pad = 4f * dp
-        val aw = (width - pad * 2).coerceAtLeast(2f)
-        val ah = (height - pad * 2).coerceAtLeast(2f)
-        val fit = min(aw / r.w, ah / r.h)
-        val sw = r.w * fit
-        val sh = r.h * fit
-        val left = (width - sw) * 0.5f
-        val top = (height - sh) * 0.5f
-        return RectF(left, top, left + sw, top + sh)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val c = state.selectedClip() ?: return super.onTouchEvent(e)
         if (c.type == ClipType.AUDIO) return super.onTouchEvent(e)
-        val rect = computeStageRect()
+        val w = width.toFloat().coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; return true }
             MotionEvent.ACTION_MOVE -> {
-                val dx = (e.x - lastX) / rect.width().coerceAtLeast(1f)
-                val dy = (e.y - lastY) / rect.height().coerceAtLeast(1f)
+                c.x = (c.x + (e.x - lastX) / w).coerceIn(-0.5f, 1.5f)
+                c.y = (c.y + (e.y - lastY) / h).coerceIn(-0.5f, 1.5f)
                 lastX = e.x; lastY = e.y
-                c.x = (c.x + dx).coerceIn(0f, 1f)
-                c.y = (c.y + dy).coerceIn(0f, 1f)
                 onTransform()
                 return true
             }
@@ -512,16 +492,18 @@ class NativeStageView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val rect = computeStageRect()
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w < 2f || h < 2f) return
         val radius = 12f * dp
+        rect.set(0f, 0f, w, h)
 
         clipPath.reset()
         clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
 
         canvas.save()
         canvas.clipPath(clipPath)
-        canvas.translate(rect.left, rect.top)
-        StageRenderer.render(canvas, rect.width().toInt().coerceAtLeast(2), rect.height().toInt().coerceAtLeast(2), state, state.time, forExport = false)
+        StageRenderer.render(canvas, width, height, state, state.time, forExport = false)
         canvas.restore()
 
         canvas.drawRoundRect(rect, radius, radius, framePaint)
