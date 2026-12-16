@@ -1,16 +1,41 @@
 @font-face {
   font-family: 'Tajawal';
-  src: url('libs/Tajawal-Bold.ttf') format('truetype');
-  font-weight: 100 900;
+  src: url('libs/Tajawal-Regular.ttf') format('truetype');
+  font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
-:root {
-  --xm-font: 'Tajawal', 'Plus Jakarta Sans', 'XMArabic', 'AppFont', system-ui, sans-serif;
+@font-face {
+  font-family: 'Tajawal';
+  src: url('libs/Tajawal-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
 }
-html, body, button, input, select, textarea, .app, .modal, .modal-box, .tl-clip, .insp-title {
-  font-family: var(--xm-font) !important;
+@font-face {
+  font-family: 'Tajawal';
+  src: url('libs/Tajawal-ExtraBold.ttf') format('truetype');
+  font-weight: 800 900;
+  font-style: normal;
+  font-display: swap;
 }
-code, pre, .code-area, .tl-time-badge {
-  font-family: 'Plus Jakarta Sans', ui-monospace, monospace !important;
+@font-face {
+  font-family: 'XMArabic';
+  src: url('libs/Tajawal-Bold.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'AppFont';
+  src: url('libs/Tajawal-Bold.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+}
+
+:root { --xm-font: 'Tajawal', sans-serif !important; }
+html, body, body *, button, input, select, textarea {
+  font-family: 'Tajawal', sans-serif !important;
+}
+code, pre, .code-area, textarea.code {
+  font-family: ui-monospace, 'Tajawal', monospace !important;
 }
