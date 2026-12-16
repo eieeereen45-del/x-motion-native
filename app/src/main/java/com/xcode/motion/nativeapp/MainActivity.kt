@@ -34,7 +34,7 @@ class MainActivity : Activity() {
     private lateinit var timelineView: NativeTimelineView
     private lateinit var wheelBox: LinearLayout
     private lateinit var inspBox: ScrollView
-    private lateinit var playBtn: TextView
+    private lateinit var playIconView: ImageView
     private lateinit var ratioBadge: TextView
 
     // عناصر لوحة الخصائص
@@ -76,23 +76,69 @@ class MainActivity : Activity() {
         autoRestoreProject()
     }
 
-    private fun pillBg(colorHex: String, strokeHex: String? = null, radiusDp: Int = 10): GradientDrawable {
+    private fun boxBg(fillHex: String, strokeHex: String? = null, radiusDp: Int = 10): GradientDrawable {
         return GradientDrawable().apply {
-            setColor(Color.parseColor(colorHex))
+            setColor(Color.parseColor(fillHex))
             cornerRadius = radiusDp * dp
             if (strokeHex != null) setStroke(d(1), Color.parseColor(strokeHex))
         }
     }
 
-    private fun makeIconBtn(label: String, colorHex: String = "#CBD5E1", bgHex: String = "#1A1A24", onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.parseColor(colorHex))
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
+    private fun emeraldGradBg(radiusDp: Int = 10): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#0D9488"))
+        ).apply { cornerRadius = radiusDp * dp }
+    }
+
+    private fun makeLucideBtn(
+        icon: LucideIcon,
+        tintHex: String = "#94A3B8",
+        bgHex: String = "#12181A",
+        strokeHex: String = "#1F2B2E",
+        sizeW: Int = 36,
+        sizeH: Int = 34,
+        onClick: () -> Unit
+    ): FrameLayout {
+        val wrap = FrameLayout(this).apply {
+            background = boxBg(bgHex, strokeHex, 9)
+            layoutParams = LinearLayout.LayoutParams(d(sizeW), d(sizeH)).apply { bottomMargin = d(6) }
+            setOnClickListener { onClick() }
+        }
+        val iv = ImageView(this).apply {
+            setImageDrawable(LucideDrawable(icon, Color.parseColor(tintHex)))
+            val pad = d(8)
+            setPadding(pad, pad, pad, pad)
+        }
+        wrap.addView(iv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        return wrap
+    }
+
+    private fun makeIconLabelBtn(
+        icon: LucideIcon,
+        label: String,
+        tintHex: String = "#E2E8F0",
+        bgHex: String = "#141B1D",
+        strokeHex: String = "#233135",
+        onClick: () -> Unit
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = pillBg(bgHex, "#2A2A38", 9)
-            layoutParams = LinearLayout.LayoutParams(d(38), d(34)).apply { bottomMargin = d(6) }
+            background = boxBg(bgHex, strokeHex, 9)
+            setPadding(d(4), d(5), d(4), d(5))
+            addView(ImageView(context).apply {
+                setImageDrawable(LucideDrawable(icon, Color.parseColor(tintHex)))
+                layoutParams = LinearLayout.LayoutParams(d(16), d(16))
+            })
+            addView(TextView(context).apply {
+                text = label
+                setTextColor(Color.parseColor(tintHex))
+                textSize = 9f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = d(2) }
+            })
             setOnClickListener { onClick() }
         }
     }
@@ -100,13 +146,13 @@ class MainActivity : Activity() {
     private fun buildRootUI(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#060609"))
+            setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الشريط الجانبي الأيسر (نفس أدوات x$)
+        // 1) الشريط الجانبي الأيسر (.left-bar) بأيقونات Lucide الأصلية
         val leftScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#13131A"))
-            layoutParams = LinearLayout.LayoutParams(d(50), LinearLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#101517"))
+            layoutParams = LinearLayout.LayoutParams(d(48), LinearLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
         }
         val leftBar = LinearLayout(this).apply {
@@ -114,32 +160,41 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(d(4), d(8), d(4), d(8))
         }
-        // شارة x$
+
+        // شارة x$ الزمردية
         leftBar.addView(TextView(this).apply {
-            text = "x$"
-            setTextColor(Color.parseColor("#00FFA3"))
-            textSize = 14f
+            text = "x\$"
+            setTextColor(Color.parseColor("#061311"))
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = pillBg("#0F2A24", "#00FFA3", 8)
-            layoutParams = LinearLayout.LayoutParams(d(38), d(30)).apply { bottomMargin = d(10) }
+            background = emeraldGradBg(8)
+            layoutParams = LinearLayout.LayoutParams(d(36), d(28)).apply { bottomMargin = d(10) }
         })
 
-        leftBar.addView(makeIconBtn("🔑", "#FACC15", "#241E0F") { openKeyScriptsDialog() })
-        leftBar.addView(makeIconBtn("🗺", "#2DD4BF", "#0F2626") {
+        leftBar.addView(makeLucideBtn(LucideIcon.KEY, "#FACC15", "#1F1B0E", "#4A3D15") { openKeyScriptsDialog() })
+        leftBar.addView(makeLucideBtn(LucideIcon.PACKAGE, "#34D399", "#0F2220", "#1E4B45") { openVaultQuickDialog() })
+        leftBar.addView(makeLucideBtn(LucideIcon.MAP, "#2DD4BF", "#0F2224", "#1D4247") {
             copyToClipboard(state.buildProjectMap(), "تم نسخ خريطة المشروع (${state.clips.size} طبقة) ✓")
         })
-        leftBar.addView(makeIconBtn("✨", "#5EEAD4", "#0F2626") {
+        leftBar.addView(makeLucideBtn(LucideIcon.SPARKLES, "#5EEAD4", "#0F2224", "#1D4247") {
             copyToClipboard(state.buildAiPrompt(), "تم نسخ تعليمات AI + الخريطة ✓")
         })
-        leftBar.addView(makeIconBtn("📐", "#CBD5E1") { cycleRatio() })
-        leftBar.addView(makeIconBtn("📷", "#CBD5E1") { captureSnapshot() })
-        leftBar.addView(makeIconBtn("💾", "#34D399") { saveProjectToDisk(true) })
-        leftBar.addView(makeIconBtn("🗑", "#F87171") { confirmNewProject() })
+        leftBar.addView(makeLucideBtn(LucideIcon.RATIO, "#CBD5E1") { cycleRatio() })
+        leftBar.addView(makeLucideBtn(LucideIcon.CAMERA, "#CBD5E1") { captureSnapshot() })
+        leftBar.addView(makeLucideBtn(LucideIcon.SAVE, "#34D399", "#0E201D", "#1E4A40") { saveProjectToDisk(true) })
+        leftBar.addView(makeLucideBtn(LucideIcon.TRASH, "#F87171", "#221215", "#4D2028") { confirmNewProject() })
+
         leftScroll.addView(leftBar)
         root.addView(leftScroll)
 
-        // 2) المنطقة الرئيسية (المسرح + اللوحة اليمنى بالأعلى | التايملاين بالأسفل)
+        // خط فاصل عمودي دقيق
+        root.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#1B2629"))
+            layoutParams = LinearLayout.LayoutParams(d(1), LinearLayout.LayoutParams.MATCH_PARENT)
+        })
+
+        // 2) المنطقة الرئيسية (المسرح + اللوحة اليمنى | التايملاين)
         val mainArea = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
@@ -147,110 +202,115 @@ class MainActivity : Activity() {
 
         val topArea = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.56f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.58f)
         }
 
-        // المسرح في المنتصف
+        // المسرح
         val stageFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            setPadding(d(8), d(8), d(8), d(8))
+            setPadding(d(10), d(8), d(10), d(8))
         }
         stageView = NativeStageView(this, state) { stageView.invalidate() }
         stageFrame.addView(stageView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         ratioBadge = TextView(this).apply {
             text = state.currentRatio.label
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(Color.parseColor("#94A3B8"))
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(d(9), d(3), d(9), d(3))
-            background = pillBg("#13131A", "#2E2E3E", 99)
+            background = boxBg("#101517", "#223034", 99)
         }
         stageFrame.addView(ratioBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         topArea.addView(stageFrame)
 
-        // اللوحة اليمنى (215dp)
+        // خط فاصل قبل اللوحة اليمنى
+        topArea.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#1B2629"))
+            layoutParams = LinearLayout.LayoutParams(d(1), LinearLayout.LayoutParams.MATCH_PARENT)
+        })
+
+        // اللوحة اليمنى (.right-panel)
         val rightPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#13131A"))
-            layoutParams = LinearLayout.LayoutParams(d(215), LinearLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#101517"))
+            layoutParams = LinearLayout.LayoutParams(d(212), LinearLayout.LayoutParams.MATCH_PARENT)
         }
 
-        // رأس اللوحة اليمنى (تكبير/تصغير + زر التصدير الأحمر)
+        // الشريط العلوي للوحة اليمنى: تكبير / تصغير / تصدير Lucide
         val rpHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(8), d(6), d(8), d(6))
+            setPadding(d(8), d(6), d(8), d(4))
         }
-        rpHead.addView(makeIconBtn("−", "#CBD5E1") {
+        rpHead.addView(makeLucideBtn(LucideIcon.ZOOM_OUT, "#94A3B8", "#141B1D", "#223034", 32, 30) {
             state.pxPerSec = (state.pxPerSec * 0.8f).coerceIn(30f, 260f)
             timelineView.invalidate()
-        }.apply { layoutParams = LinearLayout.LayoutParams(d(32), d(28)).apply { marginEnd = d(6) } })
+        }.apply { layoutParams = LinearLayout.LayoutParams(d(32), d(30)).apply { marginEnd = d(6) } })
 
-        rpHead.addView(makeIconBtn("+", "#CBD5E1") {
+        rpHead.addView(makeLucideBtn(LucideIcon.ZOOM_IN, "#94A3B8", "#141B1D", "#223034", 32, 30) {
             state.pxPerSec = (state.pxPerSec * 1.25f).coerceIn(30f, 260f)
             timelineView.invalidate()
-        }.apply { layoutParams = LinearLayout.LayoutParams(d(32), d(28)) })
+        }.apply { layoutParams = LinearLayout.LayoutParams(d(32), d(30)) })
 
         rpHead.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
 
-        rpHead.addView(TextView(this).apply {
-            text = "⬇ تصدير"
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
+        // زر التصدير الزمردي المميز بأيقونة Download
+        val expBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(d(12), d(5), d(12), d(5))
-            background = pillBg("#FF4D4D", null, 8)
+            background = emeraldGradBg(9)
+            setPadding(d(10), d(5), d(10), d(5))
+            addView(ImageView(context).apply {
+                setImageDrawable(LucideDrawable(LucideIcon.DOWNLOAD, Color.parseColor("#061311")))
+                layoutParams = LinearLayout.LayoutParams(d(15), d(15)).apply { marginEnd = d(5) }
+            })
+            addView(TextView(context).apply {
+                text = "تصدير"
+                setTextColor(Color.parseColor("#061311"))
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+            })
             setOnClickListener { openExportDialog() }
-        })
+        }
+        rpHead.addView(expBtn)
         rightPanel.addView(rpHead)
 
-        // أ) لوحة الأدوات الرئيسية (عجلة x$ + زر التشغيل)
+        // أ) عجلة الأدوات الدائرية (.km-wheel) + زر التشغيل السفلي
         wheelBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(d(10), d(6), d(10), d(8))
+            setPadding(d(8), d(2), d(8), d(6))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
-        fun addToolRow(b1: Pair<String, () -> Unit>, b2: Pair<String, () -> Unit>) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(7) }
+        val kmWheel = KmWheelView(this) { action ->
+            when (action) {
+                WheelAction.MEDIA -> openMediaChooser()
+                WheelAction.AUDIO -> pickFile("audio/*", REQ_AUDIO)
+                WheelAction.LAYERS -> openVaultQuickDialog()
+                WheelAction.TEXT -> openAddTextDialog()
+                WheelAction.CODE -> openKeyScriptsDialog()
             }
-            listOf(b1, b2).forEachIndexed { idx, (lbl, act) ->
-                row.addView(TextView(this).apply {
-                    text = lbl
-                    setTextColor(Color.WHITE)
-                    textSize = 11.5f
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    background = pillBg("#1C1C27", "#2D2D3D", 10)
-                    layoutParams = LinearLayout.LayoutParams(0, d(38), 1f).apply { if (idx == 0) marginEnd = d(6) }
-                    setOnClickListener { act() }
-                })
-            }
-            wheelBox.addView(row)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(d(146), d(146))
         }
+        wheelBox.addView(kmWheel)
 
-        addToolRow("🖼 صورة" to { pickFile("image/*", REQ_IMAGE) }, "🎬 فيديو" to { pickFile("video/*", REQ_VIDEO) })
-        addToolRow("🎵 صوت" to { pickFile("audio/*", REQ_AUDIO) }, "T نص" to { openAddTextDialog() })
-        addToolRow("🔑 سكريبت" to { openKeyScriptsDialog() }, "🗺 خريطة" to {
-            copyToClipboard(state.buildProjectMap(), "تم نسخ خريطة المشروع ✓")
-        })
-
-        playBtn = TextView(this).apply {
-            text = "▶ تشغيل"
-            setTextColor(Color.parseColor("#09090D"))
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = pillBg("#00FFA3", null, 10)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, d(38)).apply { topMargin = d(4) }
+        // زر التشغيل الدائري/الكبسولي أسفل العجلة
+        val playWrap = FrameLayout(this).apply {
+            background = boxBg("#122623", "#34D399", 99)
+            layoutParams = LinearLayout.LayoutParams(d(42), d(34)).apply { topMargin = d(6) }
             setOnClickListener { togglePlay() }
         }
-        wheelBox.addView(playBtn)
+        playIconView = ImageView(this).apply {
+            setImageDrawable(LucideDrawable(LucideIcon.PLAY, Color.parseColor("#34D399")))
+            val p = d(8)
+            setPadding(p, p, p, p)
+        }
+        playWrap.addView(playIconView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        wheelBox.addView(playWrap)
+
         rightPanel.addView(wheelBox)
 
         // ب) لوحة خصائص الطبقة المحددة (Inspector)
@@ -261,7 +321,13 @@ class MainActivity : Activity() {
         topArea.addView(rightPanel)
         mainArea.addView(topArea)
 
-        // التايملاين الأصلي 120Hz في الأسفل
+        // خط فاصل أفقي فوق التايملاين
+        mainArea.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#1B2629"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, d(1))
+        })
+
+        // التايملاين الأصلي 120Hz
         timelineView = NativeTimelineView(
             context = this,
             state = state,
@@ -279,7 +345,7 @@ class MainActivity : Activity() {
                 saveProjectToDisk(false)
             }
         ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.44f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.42f)
         }
         mainArea.addView(timelineView)
 
@@ -290,10 +356,11 @@ class MainActivity : Activity() {
     private fun buildInspectorUI(): ScrollView {
         val sv = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(d(8), d(4), d(8), d(8))
+            setPadding(d(8), d(2), d(8), d(8))
         }
 
         // رأس الخصائص
@@ -304,65 +371,52 @@ class MainActivity : Activity() {
         }
         inspTitle = TextView(this).apply {
             text = "طبقة"
-            setTextColor(Color.parseColor("#00FFA3"))
-            textSize = 12f
+            setTextColor(Color.parseColor("#34D399"))
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val closeBtn = makeIconBtn("✓", "#00FFA3") {
+        val closeBtn = makeLucideBtn(LucideIcon.CHECK, "#34D399", "#0E221F", "#24544B", 28, 26) {
             state.selectedId = null
             refreshInspector()
             stageView.invalidate()
             timelineView.invalidate()
-        }.apply { layoutParams = LinearLayout.LayoutParams(d(30), d(26)) }
+        }.apply { layoutParams = LinearLayout.LayoutParams(d(28), d(26)) }
         head.addView(inspTitle)
         head.addView(closeBtn)
         box.addView(head)
 
-        // أزرار: قص | نسخ | حذف
+        // صف أدوات: قص | نسخ | حذف (بأيقونات Lucide)
         val actRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(6) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(5) }
         }
-        listOf(
-            Triple("✂ قص", "#CBD5E1") { splitSelectedClip() },
-            Triple("⧉ نسخ", "#CBD5E1") { duplicateSelectedClip() },
-            Triple("🗑 حذف", "#F87171") { deleteSelectedClip() }
-        ).forEachIndexed { i, (t, col, fn) ->
-            actRow.addView(TextView(this).apply {
-                text = t
-                setTextColor(Color.parseColor(col))
-                textSize = 10.5f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                background = pillBg("#1C1C27", "#2D2D3D", 8)
-                layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { if (i < 2) marginEnd = d(4) }
-                setOnClickListener { fn() }
-            })
+        val bSplit = makeIconLabelBtn(LucideIcon.SCISSORS, "قص") { splitSelectedClip() }
+        val bDup   = makeIconLabelBtn(LucideIcon.COPY, "نسخ") { duplicateSelectedClip() }
+        val bDel   = makeIconLabelBtn(LucideIcon.TRASH, "حذف", "#F87171", "#221215", "#4D2028") { deleteSelectedClip() }
+        listOf(bSplit, bDup, bDel).forEachIndexed { idx, v ->
+            v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx < 2) marginEnd = d(4) }
+            actRow.addView(v)
         }
         box.addView(actRow)
 
-        // أزرار ترتيب الطبقات (فوق / تحت)
+        // شريط ترتيب الطبقات الأربعة (مطابق لـ layer-order.js)
         val ordRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(8) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(7) }
         }
-        listOf("↑ فوق" to 1, "↓ تحت" to -1).forEachIndexed { i, (t, delta) ->
-            ordRow.addView(TextView(this).apply {
-                text = t
-                setTextColor(Color.parseColor("#5EEAD4"))
-                textSize = 10.5f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                background = pillBg("#162326", "#234040", 8)
-                layoutParams = LinearLayout.LayoutParams(0, d(28), 1f).apply { if (i == 0) marginEnd = d(4) }
-                setOnClickListener {
-                    val c = state.selectedClip() ?: return@setOnClickListener
-                    c.track = (c.track + delta).coerceAtLeast(0)
-                    stageView.invalidate()
-                    timelineView.invalidate()
-                }
-            })
+        val orderBtns = listOf(
+            Triple(LucideIcon.ARROW_UP_TOP, "فوق الكل") { moveLayer("top") },
+            Triple(LucideIcon.ARROW_UP, "فوق") { moveLayer("up") },
+            Triple(LucideIcon.ARROW_DOWN, "تحت") { moveLayer("down") },
+            Triple(LucideIcon.ARROW_DOWN_BOT, "تحت الكل") { moveLayer("bottom") }
+        )
+        orderBtns.forEachIndexed { idx, (ic, lbl, act) ->
+            val col = if (idx < 2) "#2DD4BF" else "#FACC15"
+            val v = makeIconLabelBtn(ic, lbl, col, "#111A1C", "#203236") { act() }
+            v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx < 3) marginEnd = d(3) }
+            ordRow.addView(v)
         }
         box.addView(ordRow)
 
@@ -370,7 +424,7 @@ class MainActivity : Activity() {
             box.addView(TextView(this).apply {
                 text = label
                 setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10f
+                textSize = 9.5f
             })
             val sb = SeekBar(this).apply {
                 max = maxVal
@@ -398,9 +452,32 @@ class MainActivity : Activity() {
             try { c.player?.setVolume(c.volume, c.volume) } catch (_: Exception) {}
         }
         sbSpeed = addSlider("السرعة (0.25x – 4x)", 375) { p ->
-            val c = state.selectedClip() ?: return@addSlider
-            c.speed = 0.25f + (p / 100f)
+            state.selectedClip()?.speed = 0.25f + (p / 100f)
         }
+
+        // أزرار السرعة الجاهزة (0.5x | 1x | 1.5x | 2x | 3x)
+        val spRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = d(4) }
+        }
+        listOf(0.5f, 1f, 1.5f, 2f, 3f).forEachIndexed { idx, sp ->
+            spRow.addView(TextView(this).apply {
+                text = "${sp}x"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 9.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                background = boxBg("#141B1D", "#223034", 6)
+                layoutParams = LinearLayout.LayoutParams(0, d(24), 1f).apply { if (idx < 4) marginEnd = d(3) }
+                setOnClickListener {
+                    val c = state.selectedClip() ?: return@setOnClickListener
+                    c.speed = sp
+                    sbSpeed.progress = ((sp - 0.25f) * 100f).toInt().coerceIn(0, 375)
+                    toast("السرعة: ${sp}x")
+                }
+            })
+        }
+        box.addView(spRow)
 
         sv.addView(box)
         return sv
@@ -423,7 +500,60 @@ class MainActivity : Activity() {
         sbSpeed.progress = ((c.speed - 0.25f) * 100f).toInt().coerceIn(0, 375)
     }
 
-    // === عمليات الطبقات ===
+    private fun moveLayer(dir: String) {
+        val c = state.selectedClip() ?: return
+        val maxTr = state.clips.maxOfOrNull { it.track } ?: 0
+        when (dir) {
+            "top" -> c.track = maxTr + 1
+            "up" -> c.track = c.track + 1
+            "down" -> c.track = (c.track - 1).coerceAtLeast(0)
+            "bottom" -> {
+                state.clips.forEach { if (it !== c) it.track += 1 }
+                c.track = 0
+            }
+        }
+        stageView.invalidate()
+        timelineView.invalidate()
+        saveProjectToDisk(false)
+    }
+
+    private fun openMediaChooser() {
+        val items = arrayOf("استيراد صورة (PNG / JPG)", "استيراد فيديو (MP4)")
+        AlertDialog.Builder(this)
+            .setTitle("الوسائط")
+            .setItems(items) { _, which ->
+                if (which == 0) pickFile("image/*", REQ_IMAGE)
+                else pickFile("video/*", REQ_VIDEO)
+            }
+            .show()
+    }
+
+    private fun openVaultQuickDialog() {
+        val items = arrayOf(
+            "إضافة نص عنوان عريض",
+            "إضافة شارة x\$ Studio",
+            "فتح محرر مفتاح السكريبتات"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("الطبقات والخزنة")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> openAddTextDialog()
+                    1 -> addClipAndSelect(
+                        Clip(
+                            num = state.nextNum(), name = "شارة x\$", type = ClipType.TEXT,
+                            track = state.findFreeTrack(state.time, 5f),
+                            start = state.time, dur = 5f, text = "x\$ STUDIO",
+                            color = Color.parseColor("#34D399"), fontSize = 62f
+                        )
+                    )
+                    else -> openKeyScriptsDialog()
+                }
+            }
+            .show()
+    }
+
+    // === عمليات الوسائط ===
     private fun pickFile(mime: String, reqCode: Int) {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -446,12 +576,13 @@ class MainActivity : Activity() {
             REQ_IMAGE -> {
                 val bmp = decodeScaledBitmap(uri, 1280)
                 if (bmp == null) { toast("تعذر قراءة الصورة"); return }
-                val c = Clip(
-                    num = state.nextNum(), name = name, type = ClipType.IMAGE,
-                    track = state.findFreeTrack(state.time, 5f),
-                    start = state.time, dur = 5f, uriString = uri.toString(), bitmap = bmp
+                addClipAndSelect(
+                    Clip(
+                        num = state.nextNum(), name = name, type = ClipType.IMAGE,
+                        track = state.findFreeTrack(state.time, 5f),
+                        start = state.time, dur = 5f, uriString = uri.toString(), bitmap = bmp
+                    )
                 )
-                addClipAndSelect(c)
             }
             REQ_VIDEO -> {
                 val ret = MediaMetadataRetriever()
@@ -463,12 +594,13 @@ class MainActivity : Activity() {
                     durSec = (durMs / 1000f).coerceAtLeast(1f)
                     bmp = ret.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 } catch (_: Exception) {}
-                val c = Clip(
-                    num = state.nextNum(), name = name, type = ClipType.VIDEO,
-                    track = state.findFreeTrack(state.time, durSec),
-                    start = state.time, dur = durSec, uriString = uri.toString(), bitmap = bmp, retriever = ret
+                addClipAndSelect(
+                    Clip(
+                        num = state.nextNum(), name = name, type = ClipType.VIDEO,
+                        track = state.findFreeTrack(state.time, durSec),
+                        start = state.time, dur = durSec, uriString = uri.toString(), bitmap = bmp, retriever = ret
+                    )
                 )
-                addClipAndSelect(c)
             }
             REQ_AUDIO -> {
                 var durSec = 10f
@@ -478,12 +610,13 @@ class MainActivity : Activity() {
                     mp.prepare()
                     durSec = (mp.duration / 1000f).coerceAtLeast(1f)
                 } catch (_: Exception) {}
-                val c = Clip(
-                    num = state.nextNum(), name = name, type = ClipType.AUDIO,
-                    track = state.findFreeTrack(state.time, durSec),
-                    start = state.time, dur = durSec, uriString = uri.toString(), player = mp
+                addClipAndSelect(
+                    Clip(
+                        num = state.nextNum(), name = name, type = ClipType.AUDIO,
+                        track = state.findFreeTrack(state.time, durSec),
+                        start = state.time, dur = durSec, uriString = uri.toString(), player = mp
+                    )
                 )
-                addClipAndSelect(c)
             }
         }
     }
@@ -505,13 +638,14 @@ class MainActivity : Activity() {
             .setTitle("إضافة طبقة نص")
             .setView(inp)
             .setPositiveButton("إضافة") { _, _ ->
-                val txt = inp.text.toString().trim().ifEmpty { "x$ Motion" }
-                val c = Clip(
-                    num = state.nextNum(), name = txt.take(14), type = ClipType.TEXT,
-                    track = state.findFreeTrack(state.time, 5f),
-                    start = state.time, dur = 5f, text = txt, color = Color.WHITE
+                val txt = inp.text.toString().trim().ifEmpty { "x\$ Motion" }
+                addClipAndSelect(
+                    Clip(
+                        num = state.nextNum(), name = txt.take(14), type = ClipType.TEXT,
+                        track = state.findFreeTrack(state.time, 5f),
+                        start = state.time, dur = 5f, text = txt, color = Color.WHITE
+                    )
                 )
-                addClipAndSelect(c)
             }
             .setNegativeButton("إلغاء", null)
             .show()
@@ -573,7 +707,9 @@ class MainActivity : Activity() {
     // === التشغيل والصوت ===
     private fun togglePlay() {
         state.playing = !state.playing
-        playBtn.text = if (state.playing) "⏸ إيقاف" else "▶ تشغيل"
+        playIconView.setImageDrawable(
+            LucideDrawable(if (state.playing) LucideIcon.PAUSE else LucideIcon.PLAY, Color.parseColor("#34D399"))
+        )
         if (state.playing) {
             lastNanos = 0L
             startAudioPlayers()
@@ -621,14 +757,14 @@ class MainActivity : Activity() {
             gravity = Gravity.TOP or Gravity.START
         }
         val copyAiBtn = Button(this).apply {
-            text = "✨ نسخ تعليمات AI + خريطة الطبقات"
+            text = "نسخ تعليمات AI + خريطة الطبقات"
             setOnClickListener { copyToClipboard(state.buildAiPrompt(), "تم نسخ تعليمات AI ✓") }
         }
         box.addView(copyAiBtn)
         box.addView(codeInp)
 
         AlertDialog.Builder(this)
-            .setTitle("🔑 مفتاح السكريبتات (يحفظ مع المشروع)")
+            .setTitle("مفتاح السكريبتات (يحفظ مع المشروع)")
             .setView(box)
             .setPositiveButton("حفظ") { _, _ ->
                 cur.code = codeInp.text.toString()
@@ -644,12 +780,12 @@ class MainActivity : Activity() {
     private fun openExportDialog() {
         if (state.playing) togglePlay()
         val options = arrayOf(
-            "💎 Full HD 1080p · 60fps (عتادي مباشر)",
-            "🔥 Full HD 1080p · 30fps (أسرع 2×)",
-            "⚡ HD 720p · 30fps (فائق السرعة)"
+            "Full HD 1080p · 60fps (تشفير عتادي مباشر)",
+            "Full HD 1080p · 30fps (أسرع 2×)",
+            "HD 720p · 30fps (فائق السرعة)"
         )
         AlertDialog.Builder(this)
-            .setTitle("⚡ تصدير عتادي أصلي (MediaCodec Surface)")
+            .setTitle("تصدير عتادي أصلي (MediaCodec Surface)")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> runExport(60, 1080, 12_000_000)
@@ -667,7 +803,7 @@ class MainActivity : Activity() {
             setPadding(d(20), d(16), d(20), d(16))
         }
         val dlg = AlertDialog.Builder(this)
-            .setTitle("⚡ جاري التصدير العتادي")
+            .setTitle("جاري التصدير العتادي")
             .setView(statusTv)
             .setCancelable(false)
             .setNegativeButton("إلغاء") { _, _ -> exporter?.cancel() }
@@ -718,13 +854,13 @@ class MainActivity : Activity() {
 
     private fun saveProjectToDisk(showToast: Boolean) {
         try {
-            File(filesDir, "latest_project.x$").writeText(state.toJson())
+            File(filesDir, "latest_project.x\$").writeText(state.toJson())
             if (showToast) toast("تم حفظ المشروع بالكامل (الطبقات + السكريبتات) ✓")
         } catch (_: Exception) {}
     }
 
     private fun autoRestoreProject() {
-        val f = File(filesDir, "latest_project.x$")
+        val f = File(filesDir, "latest_project.x\$")
         if (!f.exists()) return
         try {
             state.loadFromJson(f.readText())
@@ -799,7 +935,7 @@ class MainActivity : Activity() {
 
     private fun copyToClipboard(text: String, msg: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("x$", text))
+        cm.setPrimaryClip(ClipData.newPlainText("x\$", text))
         toast(msg)
     }
 
@@ -812,7 +948,6 @@ class MainActivity : Activity() {
     }
 }
 
-// مسرح العرض الأصلي مع دعم سحب الطبقة المحددة بالإصبع مباشرة
 class NativeStageView(
     context: Context,
     private val state: ProjectState,
@@ -823,7 +958,7 @@ class NativeStageView(
     private var lastY = 0f
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.parseColor("#2A2A38")
+        color = Color.parseColor("#1E2C30")
         strokeWidth = 2f
     }
 
