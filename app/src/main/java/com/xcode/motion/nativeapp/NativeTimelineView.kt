@@ -11,6 +11,7 @@ import kotlin.math.*
 class NativeTimelineView(
     context: Context,
     private val state: ProjectState,
+    private val onTouchStart: () -> Unit,
     private val onScrub: (Float) -> Unit,
     private val onSelectClip: (String?) -> Unit,
     private val onClipMoved: () -> Unit
@@ -19,7 +20,7 @@ class NativeTimelineView(
     private val dp = resources.displayMetrics.density
     private val rulerH = 28f * dp
     private val trackH = 32f * dp
-    private val trackGap = 5f * dp
+    private val trackGap = 6f * dp
 
     private val scroller = OverScroller(context)
     private var velocityTracker: VelocityTracker? = null
@@ -32,22 +33,33 @@ class NativeTimelineView(
     private var draggingClip: Clip? = null
     private var dragClipInitStart = 0f
 
-    private val bgPaint = Paint().apply { color = Color.parseColor("#0D0D13") }
-    private val rulerBgPaint = Paint().apply { color = Color.parseColor("#14141D") }
-    private val tickPaint = Paint().apply { color = Color.parseColor("#475569"); strokeWidth = 1f * dp }
+    // ألوان x$ الزمردية الموحدة
+    private val bgPaint = Paint().apply { color = Color.parseColor("#0D1112") }
+    private val rulerBgPaint = Paint().apply { color = Color.parseColor("#111617") }
+    private val borderPaint = Paint().apply { color = Color.parseColor("#1B2629"); strokeWidth = 1f * dp }
+    private val tickPaint = Paint().apply { color = Color.parseColor("#334155"); strokeWidth = 1f * dp }
     private val rulerTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8"); textSize = 9.5f * dp
+        color = Color.parseColor("#64748B"); textSize = 9.5f * dp
     }
     private val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clipBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = Color.parseColor("#2A3A3D"); strokeWidth = 1f * dp
+    }
     private val selStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.parseColor("#FACC15"); strokeWidth = 2.2f * dp
+        style = Paint.Style.STROKE; color = Color.parseColor("#5EEAD4"); strokeWidth = 2f * dp
     }
     private val clipTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 10.5f * dp; typeface = Typeface.DEFAULT_BOLD
+        color = Color.parseColor("#F1F5F9"); textSize = 10.5f * dp; typeface = Typeface.DEFAULT_BOLD
     }
-    private val playheadPaint = Paint().apply { color = Color.parseColor("#FF4D4D"); strokeWidth = 2f * dp }
+    private val playheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#2DD4BF"); strokeWidth = 2f * dp
+    }
+    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#13302E") }
+    private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = Color.parseColor("#2DD4BF"); strokeWidth = 1.2f * dp
+    }
     private val badgeTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 10.5f * dp; textAlign = Paint.Align.CENTER; typeface = Typeface.MONOSPACE
+        color = Color.parseColor("#5EEAD4"); textSize = 10.5f * dp; textAlign = Paint.Align.CENTER; typeface = Typeface.MONOSPACE
     }
     private val rectF = RectF()
 
@@ -79,6 +91,7 @@ class NativeTimelineView(
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!scroller.isFinished) scroller.abortAnimation()
+                onTouchStart() // إيقاف فوري للتشغيل والصوت عند أول لمسة
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y
                 moved = false
                 val hit = hitTestClip(e.x, e.y)
@@ -150,7 +163,6 @@ class NativeTimelineView(
 
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // المقاطع (مقصوصة أسفل المسطرة)
         canvas.save()
         canvas.clipRect(0f, rulerH, w, h)
 
@@ -161,51 +173,51 @@ class NativeTimelineView(
             val top = rulerH + 8f * dp + c.track * (trackH + trackGap) - scrollYOffset
             if (top + trackH < rulerH || top > h) continue
 
-            rectF.set(left, top, max(left + 18f * dp, right), top + trackH)
-            clipPaint.color = when (c.type) {
-                ClipType.IMAGE -> Color.parseColor("#2563EB")
-                ClipType.VIDEO -> Color.parseColor("#0284C7")
-                ClipType.TEXT  -> Color.parseColor("#7C3AED")
-                ClipType.AUDIO -> Color.parseColor("#059669")
+            rectF.set(left, top, max(left + 22f * dp, right), top + trackH)
+            clipPaint.color = when {
+                c.id == state.selectedId -> Color.parseColor("#0F766E")
+                c.type == ClipType.AUDIO -> Color.parseColor("#13302B")
+                c.type == ClipType.TEXT  -> Color.parseColor("#1F2335")
+                else -> Color.parseColor("#1C2528")
             }
-            canvas.drawRoundRect(rectF, 6f * dp, 6f * dp, clipPaint)
-            if (c.id == state.selectedId) {
-                canvas.drawRoundRect(rectF, 6f * dp, 6f * dp, selStrokePaint)
-            }
+            canvas.drawRoundRect(rectF, 9f * dp, 9f * dp, clipPaint)
+            canvas.drawRoundRect(rectF, 9f * dp, 9f * dp, if (c.id == state.selectedId) selStrokePaint else clipBorderPaint)
             val label = "#${c.num} ${c.name}"
-            canvas.drawText(label, max(left, 6f * dp) + 8f * dp, top + trackH * 0.65f, clipTxtPaint)
+            canvas.drawText(label, max(left, 6f * dp) + 10f * dp, top + trackH * 0.64f, clipTxtPaint)
         }
 
-        // شريط مفتاح السكريبتات البنفسجي في أسفل التراكات
         if (state.scripts.any { it.enabled && it.code.isNotBlank() }) {
             val maxTr = (state.clips.maxOfOrNull { it.track } ?: 0) + 1
             val top = rulerH + 8f * dp + maxTr * (trackH + trackGap) - scrollYOffset
             val left = centerX - state.time * p
             val right = left + state.duration * p
             rectF.set(left, top, right, top + 24f * dp)
-            clipPaint.color = Color.parseColor("#4C1D95")
-            canvas.drawRoundRect(rectF, 6f * dp, 6f * dp, clipPaint)
-            canvas.drawText("🔑 Key Scripts (${state.scripts.count { it.enabled }})", max(left, 6f * dp) + 8f * dp, top + 16f * dp, clipTxtPaint)
+            clipPaint.color = Color.parseColor("#2B1C4D")
+            canvas.drawRoundRect(rectF, 8f * dp, 8f * dp, clipPaint)
+            canvas.drawText("Key Scripts (${state.scripts.count { it.enabled }})", max(left, 6f * dp) + 10f * dp, top + 16f * dp, clipTxtPaint)
         }
         canvas.restore()
 
         // شريط المسطرة العلوي
         canvas.drawRect(0f, 0f, w, rulerH, rulerBgPaint)
+        canvas.drawLine(0f, 0f, w, 0f, borderPaint)
+        canvas.drawLine(0f, rulerH, w, rulerH, borderPaint)
+
         val minSec = max(0, floor(state.time - (centerX / p)).toInt())
         val maxSec = min(state.duration.toInt(), ceil(state.time + (centerX / p)).toInt())
         for (s in minSec..maxSec) {
             val x = centerX + (s - state.time) * p
-            canvas.drawLine(x, rulerH - 9f * dp, x, rulerH, tickPaint)
-            canvas.drawText("${s}s", x + 3f * dp, rulerH - 11f * dp, rulerTxtPaint)
+            canvas.drawLine(x, rulerH - 8f * dp, x, rulerH, tickPaint)
+            canvas.drawText("${s}s", x + 3f * dp, rulerH - 10f * dp, rulerTxtPaint)
         }
 
-        // الخط الأحمر الثابت + كبسولة الزمن
+        // مؤشر التشغيل الزمردي المتوهج + كبسولة الزمن
         canvas.drawLine(centerX, rulerH, centerX, h, playheadPaint)
         rectF.set(centerX - 38f * dp, 4f * dp, centerX + 38f * dp, rulerH - 4f * dp)
-        clipPaint.color = Color.parseColor("#FF4D4D")
-        canvas.drawRoundRect(rectF, 99f, 99f, clipPaint)
+        canvas.drawRoundRect(rectF, 7f * dp, 7f * dp, badgeBgPaint)
+        canvas.drawRoundRect(rectF, 7f * dp, 7f * dp, badgeStrokePaint)
         val secInt = state.time.toInt()
         val csInt = ((state.time - secInt) * 100).toInt().coerceIn(0, 99)
-        canvas.drawText(String.format("%02d:%02d.%02d", secInt / 60, secInt % 60, csInt), centerX, rulerH * 0.68f, badgeTxtPaint)
+        canvas.drawText(String.format("%02d:%02d.%02d", secInt / 60, secInt % 60, csInt), centerX, rulerH * 0.67f, badgeTxtPaint)
     }
 }

@@ -1,4 +1,4 @@
-/* === x$ Native Hybrid Bridge v5 (Top Native Overlay + Exact Coordinates + Splash/Modal Auto-Hide) === */
+/* === x$ Native Hybrid Bridge v6 (Top Native Toast + Instant Silence on Scrub + Clean 80fps Export) === */
 (function () {
   'use strict';
   if (!window.XNative) return;
@@ -6,7 +6,44 @@
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const syncedImages = new Set();
 
-  // 1) إرسال إحداثيات المسرح والتايملاين كنسب مئوية (0..1) لضمان تطابق 100% على كل الشاشات
+  // إخفاء إشعار HTML القديم لأن الإشعارات ستظهر الآن في الطبقة العليا فوق العرض
+  const stEl = document.createElement('style');
+  stEl.textContent = '#toast, .toast { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+  document.head.appendChild(stEl);
+
+  // توجيه جميع إشعارات التطبيق إلى الإشعار الأصلي العائم فوق المسرح
+  window.toast = function (msg) {
+    try { window.XNative.showToast(String(msg || '')); } catch (e) {}
+  };
+
+  // إيقاف فوري وشامل للتشغيل وكل مصادر الصوت في WebView (لمنع أي صوت مزعج أثناء السحب)
+  function silenceAllWebAudio() {
+    try { if (window.XTurboAudio && window.XTurboAudio.stopAllAudio) window.XTurboAudio.stopAllAudio(); } catch (e) {}
+    try { if (window.XCoreEngine && window.XCoreEngine.AudioEngine) window.XCoreEngine.AudioEngine.stop(); } catch (e) {}
+    try {
+      document.querySelectorAll('audio, video').forEach(el => {
+        if (!el.paused) el.pause();
+      });
+    } catch (e) {}
+  }
+
+  function forcePauseWeb() {
+    const st = getS();
+    if (st && st.playing) {
+      st.playing = false;
+      const playBtn = document.getElementById('btn-play-main') || document.querySelector('.play-btn');
+      if (playBtn) {
+        playBtn.classList.remove('playing', 'active');
+        if (playBtn.querySelector('[data-lucide="pause"]')) {
+          playBtn.innerHTML = '<i data-lucide="play"></i>';
+          if (window.lucide) try { window.lucide.createIcons(); } catch (e) {}
+        }
+      }
+    }
+    silenceAllWebAudio();
+  }
+
+  // إرسال أبعاد المسرح والتايملاين كنسب دقيقة
   function reportLayoutBounds() {
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
@@ -27,13 +64,12 @@
     }
   }
 
-  // 2) كشف السبلاش أو أي نافذة منبثقة أو قائمة لإخفاء طبقة المسرح/التايملاين مؤقتاً فوقها
+  // كشف السبلاش والنوافذ المنبثقة لإخفاء الطبقة الأصلية مؤقتاً
   function checkModals() {
     let open = false;
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
 
-    // فحص السبلاش أولاً
     const splash = document.querySelector('#x-splash-ov, #splash-ov, .splash-ov, video[src*="splash"]');
     if (splash) {
       const cs = getComputedStyle(splash);
@@ -41,8 +77,6 @@
         open = true;
       }
     }
-
-    // فحص النوافذ المنبثقة (مفتاح السكريبتات، الخزنة، النص، القص، التصدير، PLP...)
     if (!open) {
       const candidates = document.querySelectorAll('.modal, .modal-ov, .overlay, [id$="-modal"], [id$="-ov"], [id*="modal"], .popup, .sheet');
       for (let i = 0; i < candidates.length; i++) {
@@ -59,7 +93,6 @@
     window.XNative.setModalOpen(open);
   }
 
-  // 3) رفع صور وفيديوهات الطبقات إلى ذاكرة GPU في Kotlin
   function uploadClipImageOnce(c) {
     if (!c) return;
     const el = c._el;
@@ -72,8 +105,7 @@
       const w = el.naturalWidth || el.videoWidth || el.width || 0;
       const h = el.naturalHeight || el.videoHeight || el.height || 0;
       if (w < 2 || h < 2) return;
-      const maxDim = 1080;
-      const sc = Math.min(1, maxDim / Math.max(w, h));
+      const sc = Math.min(1, 1080 / Math.max(w, h));
       const cv = document.createElement('canvas');
       cv.width = Math.max(2, Math.round(w * sc));
       cv.height = Math.max(2, Math.round(h * sc));
@@ -86,7 +118,6 @@
     } catch (e) {}
   }
 
-  // 4) تحديد نسبة الأبعاد بدقة من الحالة أو مقاس الكانفاس
   function detectRatioIdx(st, sw, sh) {
     const r = String(st.ratio || st.aspect || '');
     if (r === '9:16' || sh > sw) return 1;
@@ -94,7 +125,6 @@
     return 0;
   }
 
-  // 5) مزامنة حالة المشروع إلى المحرك الأصلي
   let lastSyncSig = '';
   function syncToNative(force) {
     const st = getS();
@@ -112,10 +142,14 @@
       playing: !!st.playing,
       clips: st.clips.map(c => {
         if (c.type === 'image' || c.type === 'video' || c._isVault) uploadClipImageOnce(c);
-        const rawX = Number(c.x !== undefined ? c.x : sw * 0.5);
-        const rawY = Number(c.y !== undefined ? c.y : sh * 0.5);
-        const nx = (rawX > 1.5 || rawX < -0.5) ? (rawX / sw) : rawX;
-        const ny = (rawY > 1.5 || rawY < -0.5) ? (rawY / sh) : rawY;
+        // في x$ قد يكون x,y إزاحة من المنتصف (0,0 = منتصف المسرح) أو نسبة 0..1
+        let nx = 0.5, ny = 0.5;
+        if (typeof c.x === 'number' && isFinite(c.x)) {
+          nx = (Math.abs(c.x) <= 1.2 && c.x >= 0) ? (c.x === 0 ? 0.5 : c.x) : (0.5 + c.x / sw);
+        }
+        if (typeof c.y === 'number' && isFinite(c.y)) {
+          ny = (Math.abs(c.y) <= 1.2 && c.y >= 0) ? (c.y === 0 ? 0.5 : c.y) : (0.5 + c.y / sh);
+        }
         return {
           id: String(c.id),
           num: Number(c.num || 1),
@@ -148,11 +182,16 @@
     window.XNative.syncState(json);
   }
 
-  // 6) استقبال التحديثات من المسرح والتايملاين 120Hz إلى واجهة x$
   window.XNativeBridge = {
+    onForcePause() {
+      forcePauseWeb();
+    },
     onTimeChanged(sec) {
       const st = getS();
-      if (st) st.time = sec;
+      if (st) {
+        st.time = sec;
+        if (!st.playing) silenceAllWebAudio();
+      }
     },
     onSelectClip(id) {
       const st = getS();
@@ -170,11 +209,8 @@
       if (!st || !Array.isArray(st.clips)) return;
       const c = st.clips.find(x => String(x.id) === String(id));
       if (!c) return;
-      const stageCv = document.getElementById('stage-canvas');
-      const sw = (stageCv && stageCv.width) ? stageCv.width : 960;
-      const sh = (stageCv && stageCv.height) ? stageCv.height : 540;
-      if (nx >= 0) c.x = nx * sw;
-      if (ny >= 0) c.y = ny * sh;
+      if (nx >= 0) c.x = nx;
+      if (ny >= 0) c.y = ny;
       if (startSec >= 0) c.start = startSec;
       if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
         window.XAutosave.saveNow(false);
@@ -190,17 +226,17 @@
       const ov = document.getElementById('xm-native-exp-modal');
       if (ov) ov.style.display = 'none';
       checkModals();
-      if (typeof toast === 'function') toast('تم التصدير العتادي بنجاح: ' + path);
+      window.toast('تم التصدير العتادي بنجاح: ' + path);
     },
     onExportError(err) {
       const ov = document.getElementById('xm-native-exp-modal');
       if (ov) ov.style.display = 'none';
       checkModals();
-      if (typeof toast === 'function') toast(err || 'فشل التصدير');
+      window.toast(err || 'فشل التصدير');
     }
   };
 
-  // 7) نافذة التصدير العتادي بنفس هوية x$
+  // نافذة التصدير العتادي 80fps بنفس هوية x$
   const expModal = document.createElement('div');
   expModal.id = 'xm-native-exp-modal';
   expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:Tajawal,sans-serif;';
@@ -230,6 +266,7 @@
   expModal.querySelector('#xnb-cancel').onclick = () => { window.XNative.cancelExport(); };
   expModal.querySelectorAll('[data-exp]').forEach(btn => {
     btn.onclick = () => {
+      forcePauseWeb();
       syncToNative(true);
       const [fps, shortSide, br] = btn.dataset.exp.split(',').map(Number);
       expModal.querySelector('#xnb-pick').style.display = 'none';
@@ -240,11 +277,19 @@
     };
   });
 
-  document.addEventListener('click', (e) => {
-    const expBtn = e.target && e.target.closest ? e.target.closest('#btn-export') : null;
+  // اعتراض زر التصدير على مستوى window قبل أي مستمع آخر
+  window.addEventListener('click', (e) => {
+    const expBtn = e.target && e.target.closest ? e.target.closest('#btn-export, .export-btn') : null;
     if (expBtn) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      const st = getS();
+      if (!st || !Array.isArray(st.clips) || !st.clips.length) {
+        window.toast('أضف طبقة واحدة على الأقل قبل التصدير');
+        return;
+      }
+      forcePauseWeb();
+      syncToNative(true);
       expModal.querySelector('#xnb-pick').style.display = 'flex';
       expModal.querySelector('#xnb-prog').style.display = 'none';
       expModal.style.display = 'flex';
@@ -255,8 +300,11 @@
     if (playBtn) {
       setTimeout(() => {
         const st = getS();
-        if (st) window.XNative.setPlaying(!!st.playing);
-      }, 25);
+        if (st) {
+          window.XNative.setPlaying(!!st.playing);
+          if (!st.playing) silenceAllWebAudio();
+        }
+      }, 30);
     }
     setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(false); }, 80);
   }, true);
@@ -265,7 +313,7 @@
   mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
 
   window.addEventListener('resize', reportLayoutBounds);
-  setInterval(() => { syncToNative(false); checkModals(); reportLayoutBounds(); }, 200);
+  setInterval(() => { syncToNative(false); checkModals(); reportLayoutBounds(); }, 180);
   setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 250);
-  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 1000);
+  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 900);
 })();

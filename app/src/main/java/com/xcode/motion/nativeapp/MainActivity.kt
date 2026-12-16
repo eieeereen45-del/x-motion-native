@@ -7,13 +7,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.view.*
 import android.webkit.*
 import android.widget.FrameLayout
-import android.widget.Toast
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -29,16 +32,19 @@ class MainActivity : Activity() {
 
     private val state = ProjectState()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var webView: WebView
     private lateinit var stageView: NativeStageView
     private lateinit var timelineView: NativeTimelineView
+    private lateinit var toastView: TextView
 
     @Volatile private var modalOpen = true
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var exporter: NativeExportEngine? = null
     private var lastNanos = 0L
+    private var hideToastRunnable: Runnable? = null
 
     private val frameCb = object : Choreographer.FrameCallback {
         override fun doFrame(nanos: Long) {
@@ -61,11 +67,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val dp = resources.displayMetrics.density
+
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الطبقة الأساسية: واجهة x$ الأصلية بالكامل (أزرار + سبلاش + نوافذ منبثقة)
+        // 1) الطبقة الأساسية: واجهة x$ الأصلية بالكامل
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -126,7 +134,7 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // 2) الطبقة العلوية للمسرح الأصلي (GPU) — يختفي تلقائياً عند فتح السبلاش أو أي نافذة
+        // 2) الطبقة العلوية للمسرح الأصلي (GPU) بحواف دائرية مدمجة
         stageView = NativeStageView(this, state) {
             stageView.invalidate()
             val c = state.selectedClip()
@@ -136,12 +144,16 @@ class MainActivity : Activity() {
         }.apply { visibility = View.INVISIBLE }
         rootFrame.addView(stageView, FrameLayout.LayoutParams(1, 1))
 
-        // 3) الطبقة العلوية للتايملاين الأصلي (120Hz OverScroller)
+        // 3) الطبقة العلوية للتايملاين الأصلي (120Hz) مع إيقاف فوري عند أول لمسة
         timelineView = NativeTimelineView(
             context = this,
             state = state,
+            onTouchStart = {
+                setEnginePlaying(false)
+                evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
+            },
             onScrub = { sec ->
-                if (state.playing) setEnginePlaying(false)
+                setEnginePlaying(false)
                 stageView.invalidate()
                 evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec)")
             },
@@ -161,8 +173,42 @@ class MainActivity : Activity() {
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
+        // 4) الطبقة الأعلى دائماً: إشعار x$ العائم فوق العرض والتايملاين
+        toastView = TextView(this).apply {
+            setTextColor(Color.parseColor("#E2F8F3"))
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E610181A"))
+                cornerRadius = 99f * dp
+                setStroke((1.2f * dp).toInt(), Color.parseColor("#34D399"))
+            }
+            elevation = 16f * dp
+            visibility = View.GONE
+        }
+        val toastLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply { topMargin = (12 * dp).toInt() }
+        rootFrame.addView(toastView, toastLp)
+
         setContentView(rootFrame)
         webView.loadUrl("file:///android_asset/index.html")
+    }
+
+    private fun showTopToast(msg: String) {
+        if (msg.isBlank()) return
+        runOnUiThread {
+            hideToastRunnable?.let { mainHandler.removeCallbacks(it) }
+            toastView.text = msg
+            toastView.visibility = View.VISIBLE
+            toastView.bringToFront()
+            val r = Runnable { toastView.visibility = View.GONE }
+            hideToastRunnable = r
+            mainHandler.postDelayed(r, 2400)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -207,6 +253,11 @@ class MainActivity : Activity() {
     }
 
     inner class XNativeBridgeJs {
+        @JavascriptInterface
+        fun showToast(msg: String) {
+            showTopToast(msg)
+        }
+
         @JavascriptInterface
         fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
             runOnUiThread {
@@ -385,7 +436,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun toast(msg: String) {
-            runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show() }
+            showTopToast(msg)
         }
 
         @JavascriptInterface
@@ -410,23 +461,29 @@ class MainActivity : Activity() {
     }
 }
 
+// المسرح الأصلي بحواف دائرية 12dp وإطار زمردي مدمج مع واجهة x$
 class NativeStageView(
     context: Context,
     private val state: ProjectState,
     private val onTransform: () -> Unit
 ) : View(context) {
 
+    private val dp = resources.displayMetrics.density
     private var lastX = 0f
     private var lastY = 0f
+    private val clipPath = Path()
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.parseColor("#1E2C30")
-        strokeWidth = 2f
+        color = Color.parseColor("#332DD4BF")
+        strokeWidth = 1.2f * dp
     }
 
     private fun computeStageRect(): RectF {
         val r = state.currentRatio
-        val fit = min(width.toFloat() / r.w, height.toFloat() / r.h)
+        val pad = 4f * dp
+        val aw = (width - pad * 2).coerceAtLeast(2f)
+        val ah = (height - pad * 2).coerceAtLeast(2f)
+        val fit = min(aw / r.w, ah / r.h)
         val sw = r.w * fit
         val sh = r.h * fit
         val left = (width - sw) * 0.5f
@@ -456,11 +513,17 @@ class NativeStageView(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val rect = computeStageRect()
+        val radius = 12f * dp
+
+        clipPath.reset()
+        clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
+
         canvas.save()
-        canvas.clipRect(rect)
+        canvas.clipPath(clipPath)
         canvas.translate(rect.left, rect.top)
         StageRenderer.render(canvas, rect.width().toInt().coerceAtLeast(2), rect.height().toInt().coerceAtLeast(2), state, state.time, forExport = false)
         canvas.restore()
-        canvas.drawRect(rect, framePaint)
+
+        canvas.drawRoundRect(rect, radius, radius, framePaint)
     }
 }
