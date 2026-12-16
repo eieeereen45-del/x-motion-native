@@ -1,4 +1,4 @@
-/* === x$ Native Hybrid Bridge (Original x$ UI + Native 120Hz Timeline + 80fps MediaCodec) === */
+/* === x$ Native Hybrid Bridge v5 (Top Native Overlay + Exact Coordinates + Splash/Modal Auto-Hide) === */
 (function () {
   'use strict';
   if (!window.XNative) return;
@@ -6,72 +6,66 @@
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const syncedImages = new Set();
 
-  // 1) جعل خلفية المسرح والتايملاين شفافتين ليظهر تحتهما محرك Kotlin الأصلي
-  const style = document.createElement('style');
-  style.textContent = `
-    html, body, .main-area, .stage-wrap, .timeline-wrap {
-      background: transparent !important;
-    }
-    #stage-canvas {
-      opacity: 0 !important;
-      pointer-events: none !important;
-    }
-    .timeline-wrap {
-      border-top: 1px solid #1B2629 !important;
-    }
-    .timeline-wrap > * {
-      opacity: 0 !important;
-      pointer-events: none !important;
-    }
-    /* إبقاء الأشرطة واللوحة اليمنى والنوافذ المنبثقة معتمة وواضحة 100% */
-    .left-bar, .right-panel {
-      background: #101517 !important;
-      position: relative;
-      z-index: 20;
-    }
-  `;
-  document.head.appendChild(style);
-
-  // 2) إبلاغ Kotlin بإحداثيات المسرح والتايملاين لتوجيه اللمس بسرعة 120Hz
+  // 1) إرسال إحداثيات المسرح والتايملاين كنسب مئوية (0..1) لضمان تطابق 100% على كل الشاشات
   function reportLayoutBounds() {
-    const dpr = window.devicePixelRatio || 1;
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
     const stCv = document.getElementById('stage-canvas') || document.querySelector('.stage-wrap');
     const tlEl = document.querySelector('.timeline-wrap');
+
     if (stCv) {
       const r = stCv.getBoundingClientRect();
-      window.XNative.setStageRect(
-        Math.round(r.left * dpr), Math.round(r.top * dpr),
-        Math.round(r.width * dpr), Math.round(r.height * dpr)
-      );
+      if (r.width > 20 && r.height > 20) {
+        window.XNative.setStageNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      }
     }
     if (tlEl) {
       const r = tlEl.getBoundingClientRect();
-      window.XNative.setTimelineRect(
-        Math.round(r.left * dpr), Math.round(r.top * dpr),
-        Math.round(r.width * dpr), Math.round(r.height * dpr)
-      );
+      if (r.width > 20 && r.height > 20) {
+        window.XNative.setTimelineNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      }
     }
   }
 
-  // 3) كشف فتح أي نافذة منبثقة (مفتاح السكريبتات، الخزنة، القص، PLP...) لتحويل اللمس للواجهة
+  // 2) كشف السبلاش أو أي نافذة منبثقة أو قائمة لإخفاء طبقة المسرح/التايملاين مؤقتاً فوقها
   function checkModals() {
     let open = false;
-    const modals = document.querySelectorAll('.modal, .modal-ov, .overlay, [id$="-modal"], [id$="-ov"]');
-    for (let i = 0; i < modals.length; i++) {
-      const el = modals[i];
-      const cs = getComputedStyle(el);
-      if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05) {
-        if (el.offsetWidth > 80 && el.offsetHeight > 80) { open = true; break; }
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+
+    // فحص السبلاش أولاً
+    const splash = document.querySelector('#x-splash-ov, #splash-ov, .splash-ov, video[src*="splash"]');
+    if (splash) {
+      const cs = getComputedStyle(splash);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05 && splash.offsetWidth > 50) {
+        open = true;
+      }
+    }
+
+    // فحص النوافذ المنبثقة (مفتاح السكريبتات، الخزنة، النص، القص، التصدير، PLP...)
+    if (!open) {
+      const candidates = document.querySelectorAll('.modal, .modal-ov, .overlay, [id$="-modal"], [id$="-ov"], [id*="modal"], .popup, .sheet');
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 100 && r.height > 80 && r.left < vw && r.top < vh) {
+          open = true;
+          break;
+        }
       }
     }
     window.XNative.setModalOpen(open);
   }
 
-  // 4) رفع صور الطبقات مرة واحدة إلى GPU Bitmap داخل Kotlin
+  // 3) رفع صور وفيديوهات الطبقات إلى ذاكرة GPU في Kotlin
   function uploadClipImageOnce(c) {
-    if (!c || syncedImages.has(c.id)) return;
+    if (!c) return;
     const el = c._el;
     if (!el) return;
+    const key = c.id + '_' + (el.src ? el.src.length : 0);
+    if (syncedImages.has(key)) return;
     if (el.tagName === 'IMG' && (!el.complete || !el.naturalWidth)) return;
     if (el.tagName === 'VIDEO' && el.readyState < 2) return;
     try {
@@ -84,16 +78,23 @@
       cv.width = Math.max(2, Math.round(w * sc));
       cv.height = Math.max(2, Math.round(h * sc));
       cv.getContext('2d').drawImage(el, 0, 0, cv.width, cv.height);
-      const dataUrl = cv.toDataURL('image/png');
-      const b64 = dataUrl.split(',')[1] || '';
+      const b64 = (cv.toDataURL('image/png').split(',')[1]) || '';
       if (b64) {
-        syncedImages.add(c.id);
+        syncedImages.add(key);
         window.XNative.registerClipBitmap(String(c.id), b64);
       }
     } catch (e) {}
   }
 
-  // 5) مزامنة حالة المشروع من واجهة x$ إلى المحرك الأصلي
+  // 4) تحديد نسبة الأبعاد بدقة من الحالة أو مقاس الكانفاس
+  function detectRatioIdx(st, sw, sh) {
+    const r = String(st.ratio || st.aspect || '');
+    if (r === '9:16' || sh > sw) return 1;
+    if (r === '1:1' || Math.abs(sw - sh) < 10) return 2;
+    return 0;
+  }
+
+  // 5) مزامنة حالة المشروع إلى المحرك الأصلي
   let lastSyncSig = '';
   function syncToNative(force) {
     const st = getS();
@@ -103,20 +104,22 @@
     const sh = (stageCv && stageCv.height) ? stageCv.height : 540;
 
     const payload = {
-      ratioIdx: st.ratioIdx || 0,
+      ratioIdx: detectRatioIdx(st, sw, sh),
       duration: Number(st.duration || 20),
       time: Number(st.time || 0),
-      selectedId: st.selectedId || '',
+      selectedId: st.selectedId || st.selId || '',
       pxPerSec: Number(st.pxPerSec || 90),
       playing: !!st.playing,
       clips: st.clips.map(c => {
         if (c.type === 'image' || c.type === 'video' || c._isVault) uploadClipImageOnce(c);
-        const nx = (typeof c.x === 'number') ? (c.x > 1.5 || c.x < -0.5 ? c.x / sw : c.x) : 0.5;
-        const ny = (typeof c.y === 'number') ? (c.y > 1.5 || c.y < -0.5 ? c.y / sh : c.y) : 0.5;
+        const rawX = Number(c.x !== undefined ? c.x : sw * 0.5);
+        const rawY = Number(c.y !== undefined ? c.y : sh * 0.5);
+        const nx = (rawX > 1.5 || rawX < -0.5) ? (rawX / sw) : rawX;
+        const ny = (rawY > 1.5 || rawY < -0.5) ? (rawY / sh) : rawY;
         return {
           id: String(c.id),
           num: Number(c.num || 1),
-          name: String(c.name || 'طبقة'),
+          name: String(c.name || c.text || 'طبقة'),
           type: String(c.type || 'image').toUpperCase(),
           track: Number(c.track || 0),
           start: Number(c.start || 0),
@@ -145,7 +148,7 @@
     window.XNative.syncState(json);
   }
 
-  // 6) استقبال التحديثات الفورية من التايملاين والمسرح الأصلي (120Hz) إلى واجهة x$
+  // 6) استقبال التحديثات من المسرح والتايملاين 120Hz إلى واجهة x$
   window.XNativeBridge = {
     onTimeChanged(sec) {
       const st = getS();
@@ -160,6 +163,7 @@
       } else if (typeof window.updateInspector === 'function') {
         try { window.updateInspector(); } catch (e) {}
       }
+      setTimeout(reportLayoutBounds, 40);
     },
     onClipTransformed(id, nx, ny, startSec) {
       const st = getS();
@@ -196,7 +200,7 @@
     }
   };
 
-  // 7) نافذة تصدير مصممة بنفس هوية x$ الزمردية (بدون AlertDialog أندرويد)
+  // 7) نافذة التصدير العتادي بنفس هوية x$
   const expModal = document.createElement('div');
   expModal.id = 'xm-native-exp-modal';
   expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:Tajawal,sans-serif;';
@@ -207,7 +211,7 @@
         <button id="xnb-close" style="background:none;border:none;color:#94A3B8;font-size:18px;cursor:pointer;">✕</button>
       </div>
       <div id="xnb-pick" style="display:flex;flex-direction:column;gap:8px;">
-        <button data-exp="60,1080,12000000" style="padding:11px;border-radius:10px;border:1px solid #34D399;background:rgba(52,211,153,0.16);color:#A7F3D0;font-weight:800;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 60fps (عتادي فائق السرعة)</button>
+        <button data-exp="60,1080,12000000" style="padding:11px;border-radius:10px;border:1px solid #34D399;background:rgba(52,211,153,0.16);color:#A7F3D0;font-weight:800;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 60fps (عتادي 80fps)</button>
         <button data-exp="30,1080,8000000" style="padding:11px;border-radius:10px;border:1px solid #2DD4BF;background:rgba(45,212,191,0.12);color:#E2E8F0;font-weight:700;font-size:12.5px;cursor:pointer;text-align:right;">Full HD 1080p · 30fps (متوازن وسريع)</button>
         <button data-exp="30,720,5000000" style="padding:10px;border-radius:10px;border:1px solid #233336;background:#141B1D;color:#CBD5E1;font-weight:700;font-size:12px;cursor:pointer;text-align:right;">HD 720p · 30fps (حجم خفيف)</button>
       </div>
@@ -236,7 +240,6 @@
     };
   });
 
-  // اعتراض زر التصدير الأصلي وزر التشغيل الأصلي
   document.addEventListener('click', (e) => {
     const expBtn = e.target && e.target.closest ? e.target.closest('#btn-export') : null;
     if (expBtn) {
@@ -255,14 +258,14 @@
         if (st) window.XNative.setPlaying(!!st.playing);
       }, 25);
     }
+    setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(false); }, 80);
   }, true);
 
-  // مراقبة تغيرات الواجهة وتحديث الإحداثيات والمزامنة
   const mo = new MutationObserver(() => { checkModals(); reportLayoutBounds(); });
   mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
 
   window.addEventListener('resize', reportLayoutBounds);
-  setInterval(() => { syncToNative(false); checkModals(); }, 180);
-  setTimeout(() => { reportLayoutBounds(); checkModals(); syncToNative(true); }, 300);
-  setTimeout(() => { reportLayoutBounds(); syncToNative(true); }, 1000);
+  setInterval(() => { syncToNative(false); checkModals(); reportLayoutBounds(); }, 200);
+  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 250);
+  setTimeout(() => { checkModals(); reportLayoutBounds(); syncToNative(true); }, 1000);
 })();

@@ -6,6 +6,8 @@
 
     <application
         android:label="x$ Native"
+        android:icon="@drawable/icon"
+        android:roundIcon="@drawable/icon"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">

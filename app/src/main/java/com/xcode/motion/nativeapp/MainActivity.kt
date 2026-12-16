@@ -30,14 +30,12 @@ class MainActivity : Activity() {
     private val state = ProjectState()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
 
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var webView: WebView
     private lateinit var stageView: NativeStageView
     private lateinit var timelineView: NativeTimelineView
-    private lateinit var webView: PassThroughWebView
 
-    private val stageRect = RectF()
-    private val timelineRect = RectF()
-    @Volatile private var modalOpen = false
-
+    @Volatile private var modalOpen = true
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var exporter: NativeExportEngine? = null
     private var lastNanos = 0L
@@ -63,51 +61,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val root = FrameLayout(this).apply {
+        rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الطبقة السفلية: المسرح الأصلي (GPU)
-        stageView = NativeStageView(this, state) {
-            stageView.invalidate()
-            val c = state.selectedClip()
-            if (c != null) {
-                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y}, -1)")
-            }
-        }
-        root.addView(stageView, FrameLayout.LayoutParams(1, 1))
-
-        // 2) الطبقة السفلية: التايملاين الأصلي (120Hz OverScroller)
-        timelineView = NativeTimelineView(
-            context = this,
-            state = state,
-            onScrub = { sec ->
-                if (state.playing) setEnginePlaying(false)
-                stageView.invalidate()
-                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec)")
-            },
-            onSelectClip = { id ->
-                state.selectedId = id
-                stageView.invalidate()
-                val jsId = if (id != null) "'$id'" else "null"
-                evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
-            },
-            onClipMoved = {
-                stageView.invalidate()
-                val c = state.selectedClip()
-                if (c != null) {
-                    evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', -1, -1, ${c.start})")
-                }
-            }
-        )
-        root.addView(timelineView, FrameLayout.LayoutParams(1, 1))
-
-        // 3) الطبقة العلوية: واجهة x$ الأصلية بالكامل (شفافة فوق المسرح والتايملاين)
-        webView = PassThroughWebView(this) { x, y ->
-            !modalOpen && (stageRect.contains(x, y) || timelineRect.contains(x, y))
-        }.apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // 1) الطبقة الأساسية: واجهة x$ الأصلية بالكامل (أزرار + سبلاش + نوافذ منبثقة)
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -130,11 +90,29 @@ class MainActivity : Activity() {
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = callback
                     return try {
-                        val intent = params?.createIntent() ?: Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = "*/*"
+                            if (params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                            val rawTypes = params?.acceptTypes
+                                ?.flatMap { it.split(",") }
+                                ?.map { it.trim() }
+                                ?.filter { it.isNotEmpty() }
+                                ?: emptyList()
+                            val hasCustomExt = rawTypes.any { it.startsWith(".") }
+                            val validMimes = rawTypes.filter { it.contains("/") && !it.startsWith(".") }
+                            if (!hasCustomExt && validMimes.isNotEmpty()) {
+                                if (validMimes.size == 1) {
+                                    type = validMimes[0]
+                                } else {
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_MIME_TYPES, validMimes.toTypedArray())
+                                }
+                            }
                         }
-                        startActivityForResult(intent, REQ_FILE_CHOOSER)
+                        startActivityForResult(Intent.createChooser(intent, "اختر ملفاً"), REQ_FILE_CHOOSER)
                         true
                     } catch (_: Exception) {
                         fileChooserCallback = null
@@ -143,12 +121,47 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(webView, FrameLayout.LayoutParams(
+        rootFrame.addView(webView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        setContentView(root)
+        // 2) الطبقة العلوية للمسرح الأصلي (GPU) — يختفي تلقائياً عند فتح السبلاش أو أي نافذة
+        stageView = NativeStageView(this, state) {
+            stageView.invalidate()
+            val c = state.selectedClip()
+            if (c != null) {
+                evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', ${c.x}, ${c.y}, -1)")
+            }
+        }.apply { visibility = View.INVISIBLE }
+        rootFrame.addView(stageView, FrameLayout.LayoutParams(1, 1))
+
+        // 3) الطبقة العلوية للتايملاين الأصلي (120Hz OverScroller)
+        timelineView = NativeTimelineView(
+            context = this,
+            state = state,
+            onScrub = { sec ->
+                if (state.playing) setEnginePlaying(false)
+                stageView.invalidate()
+                evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec)")
+            },
+            onSelectClip = { id ->
+                state.selectedId = id
+                stageView.invalidate()
+                val jsId = if (id != null) "'$id'" else "null"
+                evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
+            },
+            onClipMoved = {
+                stageView.invalidate()
+                val c = state.selectedClip()
+                if (c != null) {
+                    evalJs("window.XNativeBridge && window.XNativeBridge.onClipTransformed('${c.id}', -1, -1, ${c.start})")
+                }
+            }
+        ).apply { visibility = View.INVISIBLE }
+        rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
+
+        setContentView(rootFrame)
         webView.loadUrl("file:///android_asset/index.html")
     }
 
@@ -158,8 +171,19 @@ class MainActivity : Activity() {
             val cb = fileChooserCallback
             fileChooserCallback = null
             if (cb != null) {
-                val uris = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
-                cb.onReceiveValue(uris)
+                if (resultCode == RESULT_OK && data != null) {
+                    val clip = data.clipData
+                    if (clip != null && clip.itemCount > 0) {
+                        val list = Array(clip.itemCount) { idx -> clip.getItemAt(idx).uri }
+                        cb.onReceiveValue(list)
+                    } else if (data.data != null) {
+                        cb.onReceiveValue(arrayOf(data.data!!))
+                    } else {
+                        cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+                    }
+                } else {
+                    cb.onReceiveValue(null)
+                }
             }
         }
     }
@@ -182,33 +206,52 @@ class MainActivity : Activity() {
         return try { Color.parseColor(hex) } catch (_: Exception) { Color.WHITE }
     }
 
-    // جسر التحكم الجديد بين واجهة x$ الأصلية ومحرك Kotlin 120Hz/80fps
     inner class XNativeBridgeJs {
         @JavascriptInterface
-        fun setStageRect(l: Int, t: Int, w: Int, h: Int) {
+        fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
             runOnUiThread {
-                stageRect.set(l.toFloat(), t.toFloat(), (l + w).toFloat(), (t + h).toFloat())
+                val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
+                val rh = rootFrame.height.takeIf { it > 0 } ?: return@runOnUiThread
                 val lp = stageView.layoutParams as FrameLayout.LayoutParams
-                lp.leftMargin = l; lp.topMargin = t
-                lp.width = w.coerceAtLeast(2); lp.height = h.coerceAtLeast(2)
-                stageView.layoutParams = lp
+                val l = (nl * rw).toInt()
+                val t = (nt * rh).toInt()
+                val w = (nw * rw).toInt().coerceAtLeast(2)
+                val h = (nh * rh).toInt().coerceAtLeast(2)
+                if (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h) {
+                    lp.leftMargin = l; lp.topMargin = t; lp.width = w; lp.height = h
+                    stageView.layoutParams = lp
+                }
+                stageView.visibility = if (modalOpen) View.INVISIBLE else View.VISIBLE
             }
         }
 
         @JavascriptInterface
-        fun setTimelineRect(l: Int, t: Int, w: Int, h: Int) {
+        fun setTimelineNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
             runOnUiThread {
-                timelineRect.set(l.toFloat(), t.toFloat(), (l + w).toFloat(), (t + h).toFloat())
+                val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
+                val rh = rootFrame.height.takeIf { it > 0 } ?: return@runOnUiThread
                 val lp = timelineView.layoutParams as FrameLayout.LayoutParams
-                lp.leftMargin = l; lp.topMargin = t
-                lp.width = w.coerceAtLeast(2); lp.height = h.coerceAtLeast(2)
-                timelineView.layoutParams = lp
+                val l = (nl * rw).toInt()
+                val t = (nt * rh).toInt()
+                val w = (nw * rw).toInt().coerceAtLeast(2)
+                val h = (nh * rh).toInt().coerceAtLeast(2)
+                if (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h) {
+                    lp.leftMargin = l; lp.topMargin = t; lp.width = w; lp.height = h
+                    timelineView.layoutParams = lp
+                }
+                timelineView.visibility = if (modalOpen) View.INVISIBLE else View.VISIBLE
             }
         }
 
         @JavascriptInterface
         fun setModalOpen(open: Boolean) {
+            if (modalOpen == open) return
             modalOpen = open
+            runOnUiThread {
+                val vis = if (open) View.INVISIBLE else View.VISIBLE
+                stageView.visibility = vis
+                timelineView.visibility = vis
+            }
         }
 
         @JavascriptInterface
@@ -331,7 +374,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // جسر التوافق مع دوال window.Native الموجودة في ملفات x$ الأصلية
     inner class LegacyNativeBridgeJs {
         @JavascriptInterface
         fun copyText(txt: String) {
@@ -365,19 +407,6 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         setEnginePlaying(false)
-    }
-}
-
-// WebView يمرّر اللمس مباشرة إلى المسرح والتايملاين الأصليين (120Hz) عند عدم فتح نافذة منبثقة
-class PassThroughWebView(
-    context: Context,
-    private val shouldPassThrough: (Float, Float) -> Boolean
-) : WebView(context) {
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && shouldPassThrough(ev.x, ev.y)) {
-            return false
-        }
-        return super.dispatchTouchEvent(ev)
     }
 }
 
