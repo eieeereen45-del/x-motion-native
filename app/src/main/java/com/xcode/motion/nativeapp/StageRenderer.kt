@@ -47,8 +47,11 @@ object StageRenderer {
         val ovMap = if (!overrides.isNullOrEmpty()) overrides.associateBy { it.idx } else null
         val indexed = state.clips.mapIndexed { idx, clip -> idx to clip }
             .filter { (idx, c) ->
-                val op = ovMap?.get(idx)?.opacity ?: c.opacity
-                c.type != ClipType.AUDIO && t >= c.start && t <= c.start + c.dur && op > 0.01f
+                val ov = ovMap?.get(idx)
+                val op = ov?.opacity ?: c.opacity
+                val st = if (ov != null && ov.start >= 0f) ov.start else c.start
+                val du = if (ov != null && ov.dur > 0f) ov.dur else c.dur
+                c.type != ClipType.AUDIO && t >= st && t <= st + du && op > 0.01f
             }
             .sortedBy { it.second.track }
 

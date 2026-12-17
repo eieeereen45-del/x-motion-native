@@ -17,7 +17,9 @@ data class ClipOverride(
     val rot: Float,
     val opacity: Float,
     val color: Int,
-    val text: String
+    val text: String,
+    val start: Float = -1f,
+    val dur: Float = -1f
 )
 
 data class DecodedFrame(
@@ -52,14 +54,14 @@ class QuickJsCanvasEngine {
             ksArr.put(JSONObject().apply {
                 put("id", sc.id)
                 put("name", sc.name)
-                put("code", sc.code)
+                put("code", sanitizeJs(sc.code))
             })
         }
         val csArr = JSONArray()
         for (c in activeCs) {
             csArr.put(JSONObject().apply {
                 put("id", c.id)
-                put("code", c.customCode)
+                put("code", sanitizeJs(c.customCode))
                 put("isVault", c.isVault)
                 put("lw", c.lw)
                 put("lh", c.lh)
@@ -117,7 +119,9 @@ class QuickJsCanvasEngine {
                             rot = o.optDouble("r", 0.0).toFloat(),
                             opacity = o.optDouble("o", 1.0).toFloat(),
                             color = o.optInt("c", Color.WHITE),
-                            text = o.optString("tx", "")
+                            text = o.optString("tx", ""),
+                            start = o.optDouble("st", -1.0).toFloat(),
+                            dur = o.optDouble("du", -1.0).toFloat()
                         )
                     )
                 }
@@ -132,6 +136,10 @@ class QuickJsCanvasEngine {
         try { qjs?.close() } catch (_: Exception) {}
         qjs = null
         compiledSig = ""
+    }
+
+    private fun sanitizeJs(code: String): String {
+        return code.replace(Regex("([a-zA-Z0-9_$.\\[\\]]+)\\s*\\|\\|=\\s*([^;)\\n]+)"), "$1 = $1 || ($2)")
     }
 
     companion object {
@@ -168,6 +176,8 @@ class QuickJsCanvasEngine {
   globalThis.self = globalThis;
   globalThis.console = { log: function(){}, warn: function(){}, error: function(){} };
   globalThis.performance = { now: function(){ return Date.now(); } };
+  globalThis.Image = function(){ return { complete:false, naturalWidth:0, naturalHeight:0, width:0, height:0, src:"" }; };
+  globalThis.document = { createElement: function(){ return { width:512, height:512, getContext: function(){ return createCtx(512,512); } }; } };
 
   var cap = 16384;
   var buf = new Float32Array(cap);
@@ -514,6 +524,7 @@ class QuickJsCanvasEngine {
       var fi = o.fadeIn !== undefined ? o.fadeIn : (o.in !== undefined ? o.in : 0);
       var fo = o.fadeOut !== undefined ? o.fadeOut : (o.out !== undefined ? o.out : 0);
       if (t < s || t > e) { c.opacity = 0; return c; }
+      c.start = s; c.dur = Math.max(0.05, e - s);
       c.opacity *= fadeFn(s, e, fi, fo);
       return c;
     };
@@ -579,7 +590,7 @@ class QuickJsCanvasEngine {
       var c = clips[k];
       var col = parseColor(c.color);
       var argb = ((col[3] & 255) << 24) | ((col[0] & 255) << 16) | ((col[1] & 255) << 8) | (col[2] & 255);
-      ov.push({ i: c.i, x: c.x / W, y: c.y / H, s: c.scale, r: c.rot, o: c.opacity, c: argb, tx: c.text });
+      ov.push({ i: c.i, x: c.x / W, y: c.y / H, s: c.scale, r: c.rot, o: c.opacity, c: argb, tx: c.text, st: c.start, du: c.dur });
     }
 
     var u8 = new Uint8Array(buf.buffer, 0, ptr * 4);
