@@ -5,6 +5,98 @@
 
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const syncedImages = new Set();
+  const uploadedAssets = new Set();
+  const uploadedAudios = new Set();
+  const trackedWebImages = new Map();
+
+  // تتبّع تلقائي لأي new Image() تستخدمه السكريبتات (مثل أيقونات Iconify)
+  (function hookImageTracker() {
+    const OrigImage = window.Image;
+    if (!OrigImage || OrigImage.__xmTracked) return;
+    const desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    function TrackedImage(w, h) {
+      const im = new OrigImage(w, h);
+      if (desc && desc.set) {
+        Object.defineProperty(im, "src", {
+          get() { return desc.get.call(this); },
+          set(v) {
+            if (v) trackedWebImages.set(String(v), im);
+            return desc.set.call(this, v);
+          },
+          configurable: true
+        });
+      }
+      return im;
+    }
+    TrackedImage.prototype = OrigImage.prototype;
+    TrackedImage.__xmTracked = true;
+    window.Image = TrackedImage;
+  })();
+
+  function rasterizeAndUpload(key, imgEl, maxDim) {
+    if (!key || !imgEl || uploadedAssets.has(key)) return;
+    const w = imgEl.naturalWidth || imgEl.width || 0;
+    const h = imgEl.naturalHeight || imgEl.height || 0;
+    if (w < 2 || h < 2) return;
+    try {
+      const sc = Math.min(1, (maxDim || 384) / Math.max(w, h));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(2, Math.round(w * sc));
+      cv.height = Math.max(2, Math.round(h * sc));
+      cv.getContext("2d").drawImage(imgEl, 0, 0, cv.width, cv.height);
+      const b64 = (cv.toDataURL("image/png").split(",")[1]) || "";
+      if (b64) {
+        window.XNative.registerAssetBitmap(String(key), b64);
+        uploadedAssets.add(key);
+      }
+    } catch (e) {}
+  }
+
+  async function prepareExportAssets() {
+    // أ) رفع كل أيقونات وصور السكريبتات المحمّلة (Iconify + الكاشات العالمية)
+    trackedWebImages.forEach((im, url) => {
+      if (im && im.complete && im.naturalWidth > 0) rasterizeAndUpload(url, im, 384);
+    });
+    for (const k of Object.keys(window)) {
+      if (!k.startsWith("__xm")) continue;
+      const obj = window[k];
+      if (obj && typeof obj === "object" && !obj.tagName) {
+        for (const sub of Object.values(obj)) {
+          if (sub && sub.tagName === "IMG" && sub.complete && sub.naturalWidth > 0 && sub.src) {
+            rasterizeAndUpload(sub.src, sub, 384);
+          }
+        }
+      }
+    }
+    // ب) رفع صور الطبقات والصوتيات غير المرفوعة بعد
+    const st = getS();
+    if (!st || !Array.isArray(st.clips)) return;
+    for (const c of st.clips) {
+      if ((c.type === "image" || c.type === "video") && c._el) {
+        rasterizeAndUpload(String(c.id), c._el, 1080);
+      } else if (c.type === "audio" && !uploadedAudios.has(c.id)) {
+        try {
+          let blob = c._savedBlob || null;
+          if (!blob && c._el && c._el.src) {
+            blob = await (await fetch(c._el.src)).blob();
+          }
+          if (blob) {
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            const chunkSz = 393216; // 384KB لكل دفعة
+            for (let off = 0; off < buf.length; off += chunkSz) {
+              const slice = buf.subarray(off, Math.min(buf.length, off + chunkSz));
+              let bin = "";
+              for (let j = 0; j < slice.length; j += 8192) {
+                bin += String.fromCharCode.apply(null, slice.subarray(j, j + 8192));
+              }
+              window.XNative.saveAudioChunk(String(c.id), btoa(bin), off > 0);
+            }
+            uploadedAudios.add(c.id);
+          }
+        } catch (e) {}
+      }
+    }
+  }
 
   // إبقاء #stage-canvas ظاهراً 100% لتعمل جميع السكريبتات والصور والخزنة دون أي شاشة سوداء
   const stEl = document.createElement('style');
@@ -309,13 +401,15 @@
   expModal.querySelector('#xnb-close').onclick = () => { expModal.style.display = 'none'; checkModals(); };
   expModal.querySelector('#xnb-cancel').onclick = () => { window.XNative.cancelExport(); };
   expModal.querySelectorAll('[data-exp]').forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       forcePauseWeb();
-      syncToNative(true);
       const [fps, shortSide, br] = btn.dataset.exp.split(',').map(Number);
       expModal.querySelector('#xnb-pick').style.display = 'none';
       expModal.querySelector('#xnb-prog').style.display = 'flex';
-      document.getElementById('xnb-bar').style.width = '0%';
+      document.getElementById('xnb-bar').style.width = '2%';
+      document.getElementById('xnb-stat').textContent = 'تجهيز الأيقونات والصوت...';
+      await prepareExportAssets();
+      syncToNative(true);
       document.getElementById('xnb-stat').textContent = 'تشغيل QuickJS + MediaCodec...';
       window.XNative.startExport(fps, shortSide, br);
     };

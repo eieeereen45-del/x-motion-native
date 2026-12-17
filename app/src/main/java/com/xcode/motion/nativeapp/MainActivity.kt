@@ -31,6 +31,7 @@ class MainActivity : Activity() {
 
     private val state = ProjectState()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val audioFileCache = ConcurrentHashMap<String, File>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootFrame: FrameLayout
@@ -294,6 +295,26 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun registerAssetBitmap(assetKey: String, base64Png: String) {
+            try {
+                val bytes = Base64.decode(base64Png, Base64.DEFAULT)
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+                bitmapCache[assetKey] = bmp
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun saveAudioChunk(clipId: String, base64Chunk: String, append: Boolean) {
+            try {
+                val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val f = File(cacheDir, "aud_$safe.bin")
+                val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
+                FileOutputStream(f, append).use { it.write(bytes) }
+                audioFileCache[clipId] = f
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun registerClipBitmap(clipId: String, base64Png: String) {
             Thread {
                 try {
@@ -390,6 +411,8 @@ class MainActivity : Activity() {
                     fps = fps,
                     targetShort = shortSide,
                     bitrate = bitrate,
+                    assetBitmaps = HashMap(bitmapCache),
+                    audioFiles = HashMap(audioFileCache),
                     onProgress = { pct, spd, rem ->
                         evalJs("window.XNativeBridge && window.XNativeBridge.onExportProgress($pct, $spd, $rem)")
                     },

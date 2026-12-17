@@ -27,6 +27,8 @@ class NativeExportEngine(private val context: Context) {
         fps: Int,
         targetShort: Int,
         bitrate: Int,
+        assetBitmaps: Map<String, android.graphics.Bitmap> = emptyMap(),
+        audioFiles: Map<String, File> = emptyMap(),
         onProgress: (percent: Int, speedFps: Int, remSec: Int) -> Unit,
         onDone: (savedLabel: String) -> Unit,
         onError: (String) -> Unit
@@ -112,7 +114,11 @@ class NativeExportEngine(private val context: Context) {
                     producerThread = Thread {
                         val qjs = QuickJsCanvasEngine()
                         try {
-                            qjs.ensureLoaded(scriptsSnap, clipsSnap)
+                            val szObj = org.json.JSONObject()
+                            for ((k, bmp) in assetBitmaps) {
+                                if (!bmp.isRecycled) szObj.put(k, org.json.JSONArray().put(bmp.width).put(bmp.height))
+                            }
+                            qjs.ensureLoaded(scriptsSnap, clipsSnap, szObj.toString())
                             for (f in 0 until totalFrames) {
                                 if (cancelled) break
                                 val curT = f.toFloat() / fps.toFloat()
@@ -150,7 +156,7 @@ class NativeExportEngine(private val context: Context) {
 
                     StageRenderer.render(canvas, outW, outH, state, curT, forExport = true, overrides = decoded?.overrides)
                     if (decoded != null) {
-                        replayer.replay(canvas, decoded)
+                        replayer.replay(canvas, decoded, assetBitmaps)
                     }
                     surf.unlockCanvasAndPost(canvas)
                     drain(false)
@@ -173,7 +179,16 @@ class NativeExportEngine(private val context: Context) {
                 try { if (muxerStarted) mx.stop(); mx.release() } catch (_: Exception) {}
                 muxer = null
 
-                val savedPath = publishToGallery(tempFile, fileName)
+                var finalFile = tempFile
+                val muxedFile = File(context.cacheDir, "mux_$fileName")
+                if (audioFiles.isNotEmpty() && state.clips.any { it.type == ClipType.AUDIO }) {
+                    onProgress(97, fps, 1)
+                    if (NativeAudioMuxer.mixAndMux(tempFile, state.clips, audioFiles, totalDur, muxedFile, context.cacheDir)) {
+                        finalFile = muxedFile
+                    }
+                }
+                val savedPath = publishToGallery(finalFile, fileName)
+                if (muxedFile.exists()) muxedFile.delete()
                 tempFile.delete()
                 onProgress(100, fps, 0)
                 onDone(savedPath)

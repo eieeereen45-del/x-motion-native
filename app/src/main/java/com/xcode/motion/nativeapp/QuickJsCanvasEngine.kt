@@ -34,7 +34,7 @@ class QuickJsCanvasEngine {
     private var qjs: QuickJs? = null
     private var compiledSig: String = ""
 
-    fun ensureLoaded(scripts: List<KeyScript>, clips: List<Clip>): Boolean {
+    fun ensureLoaded(scripts: List<KeyScript>, clips: List<Clip>, assetsJson: String = "{}"): Boolean {
         val activeKs = scripts.filter { it.enabled && it.code.isNotBlank() }
         val activeCs = clips.filter { it.customCode.isNotBlank() }
         if (activeKs.isEmpty() && activeCs.isEmpty()) return false
@@ -68,7 +68,7 @@ class QuickJsCanvasEngine {
             })
         }
         instance.evaluate(
-            "__xmLoadAll(${JSONObject.quote(ksArr.toString())}, ${JSONObject.quote(csArr.toString())});",
+            "__xmLoadAll(${JSONObject.quote(ksArr.toString())}, ${JSONObject.quote(csArr.toString())}, ${JSONObject.quote(assetsJson)});",
             "xm_load.js"
         )
 
@@ -176,8 +176,42 @@ class QuickJsCanvasEngine {
   globalThis.self = globalThis;
   globalThis.console = { log: function(){}, warn: function(){}, error: function(){} };
   globalThis.performance = { now: function(){ return Date.now(); } };
-  globalThis.Image = function(){ return { complete:false, naturalWidth:0, naturalHeight:0, width:0, height:0, src:"" }; };
-  globalThis.document = { createElement: function(){ return { width:512, height:512, getContext: function(){ return createCtx(512,512); } }; } };
+  globalThis.Image = function() {
+    var _src = "";
+    return {
+      complete: false, naturalWidth: 0, naturalHeight: 0, width: 0, height: 0, __assetKey: "",
+      get src() { return _src; },
+      set src(v) {
+        _src = String(v || "");
+        var sz = assetSizes[_src];
+        if (sz) {
+          this.__assetKey = _src;
+          this.complete = true;
+          this.naturalWidth = sz[0]; this.naturalHeight = sz[1];
+          this.width = sz[0]; this.height = sz[1];
+        }
+      }
+    };
+  };
+  globalThis.document = {
+    createElement: function(tag) {
+      var el = { width: 512, height: 512, __assetKey: "", tagName: String(tag || "div").toUpperCase(), style: {}, setAttribute: function(){}, addEventListener: function(){}, load: function(){}, pause: function(){}, play: function(){ return Promise.resolve(); }, remove: function(){} };
+      el.getContext = function() {
+        var c2 = createCtx(el.width, el.height);
+        c2.drawImage = function(src) {
+          if (src && src.__assetKey) {
+            el.__assetKey = src.__assetKey;
+            el.naturalWidth = src.naturalWidth || src.width || el.width;
+            el.naturalHeight = src.naturalHeight || src.height || el.height;
+          }
+        };
+        return c2;
+      };
+      return el;
+    },
+    body: { appendChild: function(){} },
+    documentElement: { appendChild: function(){} }
+  };
 
   var cap = 16384;
   var buf = new Float32Array(cap);
@@ -185,6 +219,7 @@ class QuickJsCanvasEngine {
   var strs = [];
   var keyScripts = [];
   var clipScripts = Object.create(null);
+  var assetSizes = Object.create(null);
 
   function ensure(n) {
     if (ptr + n <= cap) return;
@@ -384,7 +419,27 @@ class QuickJsCanvasEngine {
       measureText: function(txt) {
         return { width: String(txt || "").length * _fontSize * 0.55 };
       },
-      drawImage: function() {}
+      drawImage: function(img) {
+        if (!img || !img.__assetKey) return;
+        var a = arguments;
+        var iw = img.naturalWidth || img.width || 256;
+        var ih = img.naturalHeight || img.height || 256;
+        var sx = 0, sy = 0, sw = 0, sh = 0, dx = 0, dy = 0, dw = iw, dh = ih;
+        if (a.length >= 9) {
+          sx = +a[1]||0; sy = +a[2]||0; sw = +a[3]||0; sh = +a[4]||0;
+          dx = +a[5]||0; dy = +a[6]||0; dw = +a[7]||0; dh = +a[8]||0;
+        } else if (a.length >= 5) {
+          dx = +a[1]||0; dy = +a[2]||0; dw = +a[3]||0; dh = +a[4]||0;
+        } else if (a.length >= 3) {
+          dx = +a[1]||0; dy = +a[2]||0;
+        } else return;
+        var keyIdx = strs.length;
+        strs.push(img.__assetKey);
+        ensure(10);
+        buf[ptr++] = 35; buf[ptr++] = keyIdx;
+        buf[ptr++] = sx; buf[ptr++] = sy; buf[ptr++] = sw; buf[ptr++] = sh;
+        buf[ptr++] = dx; buf[ptr++] = dy; buf[ptr++] = dw; buf[ptr++] = dh;
+      }
     };
     return ctx;
   }
@@ -444,7 +499,8 @@ class QuickJsCanvasEngine {
   globalThis.M = M;
   globalThis.EASE = EASE;
 
-  globalThis.__xmLoadAll = function(ksJson, csJson) {
+  globalThis.__xmLoadAll = function(ksJson, csJson, assetsJson) {
+    try { assetSizes = JSON.parse(assetsJson || "{}"); } catch(e) { assetSizes = Object.create(null); }
     keyScripts = [];
     clipScripts = Object.create(null);
     var ks = JSON.parse(ksJson);
@@ -482,6 +538,13 @@ class QuickJsCanvasEngine {
     strs = [];
     var firstErr = "";
     var clips = JSON.parse(clipsJson);
+    for (var _ci = 0; _ci < clips.length; _ci++) {
+      var _cl = clips[_ci];
+      var _asz = assetSizes[_cl.id];
+      if (_asz) {
+        _cl._el = { complete: true, naturalWidth: _asz[0], naturalHeight: _asz[1], width: _asz[0], height: _asz[1], __assetKey: _cl.id };
+      }
+    }
     var S = { time: t, clips: clips, playing: true };
     var ctx = createCtx(W, H);
     var postDraws = [];
@@ -610,6 +673,8 @@ class SkiaCommandReplayer {
     }
     private val path = Path()
     private val rectF = RectF()
+    private val srcRect = Rect()
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var fontSize = 24f
     private var fontWeight = 700
     private var textAlign = 0
@@ -625,7 +690,7 @@ class SkiaCommandReplayer {
     )
     private val stack = ArrayList<GState>(16)
 
-    fun replay(canvas: Canvas, frame: DecodedFrame) {
+    fun replay(canvas: Canvas, frame: DecodedFrame, bitmaps: Map<String, Bitmap> = emptyMap()) {
         val a = frame.cmds
         val n = a.size
         if (n == 0) return
@@ -781,6 +846,24 @@ class SkiaCommandReplayer {
                         strokePaint.pathEffect = null
                     }
                     i += cnt
+                }
+                35 -> {
+                    val keyIdx = a[i].toInt()
+                    val sx = a[i + 1]; val sy = a[i + 2]; val sw = a[i + 3]; val sh = a[i + 4]
+                    val dx = a[i + 5]; val dy = a[i + 6]; val dw = a[i + 7]; val dh = a[i + 8]
+                    i += 9
+                    val key = frame.strings.getOrNull(keyIdx)
+                    val bmp = if (key != null) bitmaps[key] else null
+                    if (bmp != null && !bmp.isRecycled && dw > 0.5f && dh > 0.5f) {
+                        bmpPaint.alpha = (globalAlpha.coerceIn(0f, 1f) * 255f).toInt()
+                        rectF.set(dx, dy, dx + dw, dy + dh)
+                        if (sw > 0.5f && sh > 0.5f) {
+                            srcRect.set(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt())
+                            canvas.drawBitmap(bmp, srcRect, rectF, bmpPaint)
+                        } else {
+                            canvas.drawBitmap(bmp, null, rectF, bmpPaint)
+                        }
+                    }
                 }
                 else -> break
             }
