@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private val previewExecutor = Executors.newSingleThreadExecutor()
     private val previewQjs = QuickJsCanvasEngine()
     private val evalQueued = AtomicBoolean(false)
+    private val pendingRender = AtomicBoolean(false)
+    @Volatile private var lastShownErr = ""
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var webView: WebView
@@ -76,28 +78,45 @@ class MainActivity : Activity() {
     }
 
     private fun requestStageRender() {
-        val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() }
+        val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() } || state.clips.any { it.customCode.isNotBlank() }
         if (!hasScripts) {
             stageView.latestFrame = null
             stageView.invalidate()
             return
         }
-        if (!evalQueued.compareAndSet(false, true)) return
+        if (!evalQueued.compareAndSet(false, true)) {
+            pendingRender.set(true)
+            return
+        }
         val tSnap = state.time
         val wSnap = stageView.width.takeIf { it > 20 } ?: 960
         val hSnap = stageView.height.takeIf { it > 20 } ?: 540
         val scriptsSnap = state.scripts.map { it.copy() }
+        val clipsSnap = state.clips.map { it.copy() }
         val clipsJson = QuickJsCanvasEngine.buildClipsJson(state, wSnap, hSnap)
 
         previewExecutor.execute {
             try {
-                if (previewQjs.ensureLoaded(scriptsSnap)) {
+                if (previewQjs.ensureLoaded(scriptsSnap, clipsSnap)) {
                     val decoded = previewQjs.evaluateFrame(tSnap, wSnap, hSnap, clipsJson)
                     stageView.latestFrame = decoded
                     stageView.postInvalidate()
+                    if (decoded != null && decoded.error.isNotBlank() && decoded.error != lastShownErr) {
+                        lastShownErr = decoded.error
+                        showTopToast("خطأ سكريبت: " + decoded.error.take(60))
+                    }
+                }
+            } catch (e: Throwable) {
+                val msg = e.message ?: "QuickJS error"
+                if (msg != lastShownErr) {
+                    lastShownErr = msg
+                    showTopToast("QuickJS: " + msg.take(60))
                 }
             } finally {
                 evalQueued.set(false)
+                if (pendingRender.compareAndSet(true, false)) {
+                    runOnUiThread { requestStageRender() }
+                }
             }
         }
     }
@@ -410,6 +429,11 @@ class MainActivity : Activity() {
                                 fontSize = c.optDouble("fontSize", 52.0).toFloat(),
                                 volume = c.optDouble("volume", 1.0).toFloat(),
                                 speed = c.optDouble("speed", 1.0).toFloat(),
+                                customCode = c.optString("customCode", ""),
+                                propsJson = c.optString("propsJson", "{}"),
+                                isVault = c.optBoolean("isVault", false),
+                                lw = c.optInt("lw", 0),
+                                lh = c.optInt("lh", 0),
                                 bitmap = bitmapCache[id]
                             )
                         )

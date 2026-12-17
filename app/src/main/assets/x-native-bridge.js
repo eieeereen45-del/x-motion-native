@@ -172,7 +172,11 @@
       pxPerSec: Number(st.pxPerSec || 90),
       playing: !!st.playing,
       clips: st.clips.map(c => {
-        if (c.type === 'image' || c.type === 'video' || c._isVault) uploadClipImageOnce(c);
+        let clipCode = String(c._customCode || c.code || "");
+        if (!clipCode && c._vaultId && window.Vault && typeof window.Vault.get === "function") {
+          try { const vi = window.Vault.get(c._vaultId || c._vaultName); if (vi && vi.code) clipCode = vi.code; } catch (e) {}
+        }
+        if (!clipCode && (c.type === "image" || c.type === "video")) uploadClipImageOnce(c);
         const nx = (typeof c.x === 'number' && isFinite(c.x)) ? (c.x / sw) : 0.5;
         const ny = (typeof c.y === 'number' && isFinite(c.y)) ? (c.y / sh) : 0.5;
         return {
@@ -193,7 +197,12 @@
           text: String(c.text || ''),
           fontSize: Number(c.fontSize || 52),
           volume: Number(c.volume !== undefined ? c.volume : 1),
-          speed: Number(c.speed || 1)
+          speed: Number(c.speed || 1),
+          customCode: clipCode,
+          propsJson: (function(){ try { return JSON.stringify(c._props || {}); } catch(e){ return "{}"; } })(),
+          isVault: !!c._isVault,
+          lw: Number(c._lw || 0),
+          lh: Number(c._lh || 0)
         };
       }),
       keyScripts: (() => {
@@ -360,6 +369,23 @@
   }, true);
 
   window.addEventListener('resize', () => { reportLayoutBounds(); checkModals(); });
+  let lastObservedPlaying = false;
+  setInterval(() => {
+    const st = getS();
+    if (!st) return;
+    const nowPlaying = !!st.playing;
+    if (nowPlaying !== lastObservedPlaying) {
+      lastObservedPlaying = nowPlaying;
+      if (nowPlaying) {
+        syncToNative(true);
+        window.XNative.setPlaying(true, Number(st.time || 0));
+      } else {
+        window.XNative.setPlaying(false, Number(st.time || 0));
+        silenceAllWebAudio();
+      }
+    }
+  }, 50);
+
   setInterval(() => {
     checkModals();
     const st = getS();

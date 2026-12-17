@@ -8,9 +8,6 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
 
 data class ClipOverride(
     val idx: Int,
@@ -26,7 +23,8 @@ data class ClipOverride(
 data class DecodedFrame(
     val cmds: FloatArray,
     val strings: Array<String>,
-    val overrides: List<ClipOverride>
+    val overrides: List<ClipOverride>,
+    val error: String = ""
 )
 
 class QuickJsCanvasEngine {
@@ -34,27 +32,43 @@ class QuickJsCanvasEngine {
     private var qjs: QuickJs? = null
     private var compiledSig: String = ""
 
-    fun ensureLoaded(scripts: List<KeyScript>): Boolean {
-        val active = scripts.filter { it.enabled && it.code.isNotBlank() }
-        if (active.isEmpty()) return false
+    fun ensureLoaded(scripts: List<KeyScript>, clips: List<Clip>): Boolean {
+        val activeKs = scripts.filter { it.enabled && it.code.isNotBlank() }
+        val activeCs = clips.filter { it.customCode.isNotBlank() }
+        if (activeKs.isEmpty() && activeCs.isEmpty()) return false
 
-        val sig = active.joinToString("\n---\n") { "${it.id}:${it.code}" }
+        val sig = buildString {
+            activeKs.forEach { append("K:").append(it.id).append(':').append(it.code).append('\n') }
+            activeCs.forEach { append("C:").append(it.id).append(':').append(it.customCode).append('\n') }
+        }
         if (qjs != null && sig == compiledSig) return true
 
         close()
         val instance = QuickJs.create()
         instance.evaluate(JS_RUNTIME_SHIM, "xm_runtime.js")
 
-        val arr = JSONArray()
-        for (sc in active) {
-            arr.put(JSONObject().apply {
+        val ksArr = JSONArray()
+        for (sc in activeKs) {
+            ksArr.put(JSONObject().apply {
                 put("id", sc.id)
                 put("name", sc.name)
                 put("code", sc.code)
             })
         }
-        val escaped = JSONObject.quote(arr.toString())
-        instance.evaluate("__xmLoadScripts($escaped);", "xm_load.js")
+        val csArr = JSONArray()
+        for (c in activeCs) {
+            csArr.put(JSONObject().apply {
+                put("id", c.id)
+                put("code", c.customCode)
+                put("isVault", c.isVault)
+                put("lw", c.lw)
+                put("lh", c.lh)
+            })
+        }
+        instance.evaluate(
+            "__xmLoadAll(${JSONObject.quote(ksArr.toString())}, ${JSONObject.quote(csArr.toString())});",
+            "xm_load.js"
+        )
 
         qjs = instance
         compiledSig = sig
@@ -66,8 +80,8 @@ class QuickJsCanvasEngine {
         val raw = try {
             val escapedClips = JSONObject.quote(clipsJson)
             instance.evaluate("__xmEvalFrame($t, $w, $h, $escapedClips);", "xm_frame.js") as? String
-        } catch (_: Throwable) {
-            null
+        } catch (e: Throwable) {
+            return DecodedFrame(FloatArray(0), emptyArray(), emptyList(), e.message ?: "QuickJS error")
         } ?: return null
 
         val parts = raw.split('\u001D')
@@ -110,7 +124,8 @@ class QuickJsCanvasEngine {
             } catch (_: Exception) {}
         }
 
-        return DecodedFrame(cmds, strings, overrides)
+        val err = if (parts.size > 3) parts[3] else ""
+        return DecodedFrame(cmds, strings, overrides, err)
     }
 
     fun close() {
@@ -125,6 +140,7 @@ class QuickJsCanvasEngine {
             state.clips.forEachIndexed { idx, c ->
                 arr.put(JSONObject().apply {
                     put("i", idx)
+                    put("id", c.id)
                     put("num", c.num)
                     put("name", c.name)
                     put("type", c.type.name.lowercase())
@@ -137,19 +153,28 @@ class QuickJsCanvasEngine {
                     put("opacity", c.opacity.toDouble())
                     put("color", String.format("#%06X", 0xFFFFFF and c.color))
                     put("text", c.text)
+                    put("isVault", c.isVault)
+                    put("lw", c.lw)
+                    put("lh", c.lh)
+                    put("propsJson", c.propsJson)
                 })
             }
             return arr.toString()
         }
 
-        // محرك Canvas2D خفيف داخل QuickJS يحوّل جميع أوامر الرسم إلى Float32Array واحد (Zero JNI Overhead)
         private val JS_RUNTIME_SHIM = """
 (function() {
+  globalThis.window = globalThis;
+  globalThis.self = globalThis;
+  globalThis.console = { log: function(){}, warn: function(){}, error: function(){} };
+  globalThis.performance = { now: function(){ return Date.now(); } };
+
   var cap = 16384;
   var buf = new Float32Array(cap);
   var ptr = 0;
   var strs = [];
-  var scripts = [];
+  var keyScripts = [];
+  var clipScripts = Object.create(null);
 
   function ensure(n) {
     if (ptr + n <= cap) return;
@@ -204,6 +229,15 @@ class QuickJsCanvasEngine {
       if (m && m.length >= 3) {
         res = [+m[0], +m[1], +m[2], m.length >= 4 ? Math.round(Math.max(0, Math.min(1, +m[3])) * 255) : 255];
       }
+    } else if (s.indexOf("hsl") === 0) {
+      var hm = s.match(/[\d.]+/g);
+      if (hm && hm.length >= 3) {
+        var hh = (+hm[0] % 360) / 360, ss = +hm[1] / 100, ll = +hm[2] / 100;
+        var q = ll < 0.5 ? ll * (1 + ss) : ll + ss - ll * ss;
+        var p = 2 * ll - q;
+        var h2r = function(t){ if(t<0)t+=1; if(t>1)t-=1; if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q; if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
+        res = [Math.round(h2r(hh+1/3)*255), Math.round(h2r(hh)*255), Math.round(h2r(hh-1/3)*255), hm.length >= 4 ? Math.round(Math.max(0, Math.min(1, +hm[3])) * 255) : 255];
+      }
     }
     colorCache[val] = res;
     return res;
@@ -241,6 +275,7 @@ class QuickJsCanvasEngine {
     var curX = 0, curY = 0;
     var _fontSize = 24, _fontWeight = 700, _align = 0, _base = 0;
     var _fill = "#FFFFFF", _stroke = "#FFFFFF", _lw = 1, _ga = 1;
+    var _cap = "butt", _join = "miter", _sb = 0, _sc = "transparent", _sx = 0, _sy = 0, _dir = "ltr", _comp = "source-over", _flt = "none";
     var ctx = {
       canvas: { width: W, height: H },
       get fillStyle() { return _fill; },
@@ -269,15 +304,17 @@ class QuickJsCanvasEngine {
         _base = (v === "middle") ? 1 : ((v === "top" || v === "hanging") ? 2 : 0);
         push5(25, _fontSize, _fontWeight, _align, _base);
       },
-      set lineCap(v) { push3(31, v === "round" ? 1 : (v === "square" ? 2 : 0), -1); },
-      set lineJoin(v) { push3(31, -1, v === "round" ? 1 : (v === "bevel" ? 2 : 0)); },
-      set shadowBlur(v) {},
-      set shadowColor(v) {},
-      set shadowOffsetX(v) {},
-      set shadowOffsetY(v) {},
-      set direction(v) {},
-      set globalCompositeOperation(v) {},
-      set filter(v) {},
+      get lineCap() { return _cap; },
+      set lineCap(v) { _cap = v; push3(31, v === "round" ? 1 : (v === "square" ? 2 : 0), -1); },
+      get lineJoin() { return _join; },
+      set lineJoin(v) { _join = v; push3(31, -1, v === "round" ? 1 : (v === "bevel" ? 2 : 0)); },
+      get shadowBlur() { return _sb; }, set shadowBlur(v) { _sb = v; },
+      get shadowColor() { return _sc; }, set shadowColor(v) { _sc = v; },
+      get shadowOffsetX() { return _sx; }, set shadowOffsetX(v) { _sx = v; },
+      get shadowOffsetY() { return _sy; }, set shadowOffsetY(v) { _sy = v; },
+      get direction() { return _dir; }, set direction(v) { _dir = v; },
+      get globalCompositeOperation() { return _comp; }, set globalCompositeOperation(v) { _comp = v; },
+      get filter() { return _flt; }, set filter(v) { _flt = v; },
       save: function() { push1(1); },
       restore: function() { push1(2); },
       translate: function(x, y) { push3(3, +x || 0, +y || 0); },
@@ -346,38 +383,94 @@ class QuickJsCanvasEngine {
   var lerp = function(a, b, k) { return a + (b - a) * k; };
   var EASE = {
     clamp: clamp, lerp: lerp,
+    linear: function(x){ return clamp(x); },
+    in: function(x){ x = clamp(x); return x*x*x; },
+    inQuad: function(x){ x = clamp(x); return x*x; },
+    outQuad: function(x){ x = clamp(x); return 1-(1-x)*(1-x); },
+    inOutQuad: function(x){ x = clamp(x); return x<0.5?2*x*x:1-Math.pow(-2*x+2,2)/2; },
+    inCubic: function(x){ x = clamp(x); return x*x*x; },
+    outCubic: function(x){ return 1-Math.pow(1-clamp(x),3); },
+    inOutCubic: function(x){ x = clamp(x); return x<0.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2; },
+    outQuart: function(x){ return 1-Math.pow(1-clamp(x),4); },
+    outQuint: function(x){ return 1-Math.pow(1-clamp(x),5); },
     inOut: function(x) { x = clamp(x); return x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x+2, 2)/2; },
     out: function(x) { return 1 - Math.pow(1 - clamp(x), 3); },
     outExpo: function(x) { x = clamp(x); return x === 1 ? 1 : 1 - Math.pow(2, -10 * x); },
+    inOutExpo: function(x) { x = clamp(x); if(x===0||x===1)return x; return x<0.5?Math.pow(2,20*x-10)/2:(2-Math.pow(2,-20*x+10))/2; },
     outBack: function(x, s) { x = clamp(x); var c1 = s || 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); },
+    inBack: function(x, s) { x = clamp(x); var c1 = s || 1.70158, c3 = c1 + 1; return c3*x*x*x - c1*x*x; },
+    outElastic: function(x) { x = clamp(x); if(x===0||x===1)return x; return Math.pow(2,-10*x)*Math.sin((x*10-0.75)*(2*Math.PI/3))+1; },
+    outBounce: function(x) { x = clamp(x); var n1=7.5625, d1=2.75; if(x<1/d1)return n1*x*x; if(x<2/d1)return n1*(x-=1.5/d1)*x+0.75; if(x<2.5/d1)return n1*(x-=2.25/d1)*x+0.9375; return n1*(x-=2.625/d1)*x+0.984375; },
+    aeSmooth: function(x) { x = clamp(x); return x*x*(3-2*x); },
     spring: function(x) { x = clamp(x); return 1 - Math.exp(-6 * x) * Math.cos(12 * x); }
   };
+
   var M = {
-    clamp: clamp, lerp: lerp, ease: EASE, spring: EASE.spring,
+    clamp: clamp, lerp: lerp, ease: EASE, EASE: EASE, spring: EASE.spring,
     inv: function(a, b, v) { return clamp((v - a) / Math.max(0.0001, b - a)); },
+    remap: function(v, a1, b1, a2, b2) { return lerp(a2, b2, clamp((v - a1) / Math.max(0.0001, b1 - a1))); },
     smoothstep: function(a, b, v) { var k = clamp((v - a) / Math.max(0.0001, b - a)); return k * k * (3 - 2 * k); },
+    kf: function(t, keys) {
+      if (!keys || !keys.length) return 0;
+      if (t <= keys[0].t) return keys[0].v;
+      var last = keys[keys.length - 1];
+      if (t >= last.t) return last.v;
+      for (var i = 0; i < keys.length - 1; i++) {
+        var k0 = keys[i], k1 = keys[i + 1];
+        if (t >= k0.t && t <= k1.t) {
+          var raw = (t - k0.t) / Math.max(0.0001, k1.t - k0.t);
+          var ef = typeof k1.ease === "function" ? k1.ease : (EASE[k1.ease] || EASE.aeSmooth);
+          return lerp(k0.v, k1.v, ef(raw));
+        }
+      }
+      return last.v;
+    },
+    rr: function(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r || 0);
+    },
     sfx: { _frameStart: function(){}, _frameEnd: function(){}, play: function(){}, whoosh: function(){}, pop: function(){}, click: function(){} }
   };
+  globalThis.M = M;
+  globalThis.EASE = EASE;
 
-  globalThis.__xmLoadScripts = function(jsonStr) {
-    scripts = [];
-    var arr = JSON.parse(jsonStr);
-    for (var i = 0; i < arr.length; i++) {
+  globalThis.__xmLoadAll = function(ksJson, csJson) {
+    keyScripts = [];
+    clipScripts = Object.create(null);
+    var ks = JSON.parse(ksJson);
+    for (var i = 0; i < ks.length; i++) {
       try {
         var fn = new Function(
-          "t", "T", "visClips", "clipByNum", "layer", "all",
+          "t", "globalT", "clips", "clip", "layer", "all",
           "at", "fade", "show", "between",
-          "ctx", "W", "H", "EASE", "phase", "drawHook", "S", "M", "sfx", "draw",
-          arr[i].code
+          "ctx", "W", "H", "ease", "phase", "draw", "S", "M", "SFX",
+          "drawHook", "T", "EASE",
+          ks[i].code
         );
-        scripts.push(fn);
-      } catch (e) {}
+        keyScripts.push({ name: ks[i].name, fn: fn });
+      } catch (e) {
+        keyScripts.push({ name: ks[i].name, err: String(e && e.message ? e.message : e) });
+      }
+    }
+    var cs = JSON.parse(csJson);
+    for (var j = 0; j < cs.length; j++) {
+      try {
+        var cfn = new Function(
+          "ctx", "w", "h", "lt", "p", "dur", "props", "M",
+          "t", "W", "H", "c", "ease",
+          cs[j].code
+        );
+        clipScripts[cs[j].id] = { fn: cfn, lw: cs[j].lw || 0, lh: cs[j].lh || 0, isVault: !!cs[j].isVault };
+      } catch (e) {
+        clipScripts[cs[j].id] = { err: String(e && e.message ? e.message : e) };
+      }
     }
   };
 
   globalThis.__xmEvalFrame = function(t, W, H, clipsJson) {
     ptr = 0;
     strs = [];
+    var firstErr = "";
     var clips = JSON.parse(clipsJson);
     var S = { time: t, clips: clips, playing: true };
     var ctx = createCtx(W, H);
@@ -426,14 +519,58 @@ class QuickJsCanvasEngine {
     };
     var phaseFn = function(s, l) { return clamp((t - (s || 0)) / Math.max(0.0001, l || 1)); };
 
-    for (var i = 0; i < scripts.length; i++) {
+    // 1) تشغيل أكواد مفتاح السكريبتات (Key Scripts)
+    for (var i = 0; i < keyScripts.length; i++) {
+      var ks = keyScripts[i];
+      if (ks.err) { if (!firstErr) firstErr = ks.err; continue; }
       try {
-        scripts[i](t, t, visClips, clipByNum, layerFn, allFn, atFn, fadeFn, showFn, betweenFn, ctx, W, H, EASE, phaseFn, drawHook, S, M, M.sfx, drawHook);
-      } catch (e) {}
+        ks.fn(
+          t, t, visClips, clipByNum, layerFn, allFn,
+          atFn, fadeFn, showFn, betweenFn,
+          ctx, W, H, EASE, phaseFn, drawHook, S, M, M.sfx,
+          drawHook, t, EASE
+        );
+      } catch (e) {
+        if (!firstErr) firstErr = String(e && e.message ? e.message : e);
+      }
     }
+
+    // 2) تشغيل أكواد قطع الخزنة (Vault) وأكواد الطبقات الفردية (c.code)
+    for (var ci = 0; ci < clips.length; ci++) {
+      var cl = clips[ci];
+      var cs = clipScripts[cl.id];
+      if (!cs) continue;
+      if (cs.err) { if (!firstErr) firstErr = cs.err; continue; }
+      if (t < cl.start || t > cl.start + cl.dur || cl.opacity <= 0.01) continue;
+      var dur = Math.max(0.05, cl.dur || 5);
+      var lt = t - cl.start;
+      var p = clamp(lt / dur);
+      var lw = (cl.lw > 0 ? cl.lw : (cs.lw > 0 ? cs.lw : W));
+      var lh = (cl.lh > 0 ? cl.lh : (cs.lh > 0 ? cs.lh : H));
+      var props = {};
+      try { if (cl.propsJson) props = JSON.parse(cl.propsJson); } catch (e) {}
+
+      ctx.save();
+      ctx.globalAlpha = cl.opacity;
+      ctx.translate(cl.x, cl.y);
+      if (cl.rot) ctx.rotate(cl.rot * Math.PI / 180);
+      var fit = Math.min(W / lw, H / lh);
+      ctx.scale(cl.scale * fit, cl.scale * fit);
+      ctx.translate(-lw * 0.5, -lh * 0.5);
+      try {
+        cs.fn(ctx, lw, lh, lt, p, dur, props, M, t, W, H, cl, EASE);
+      } catch (e) {
+        if (!firstErr) firstErr = String(e && e.message ? e.message : e);
+      }
+      ctx.restore();
+    }
+
+    // 3) تشغيل دوال draw / drawHook المسجّلة
     for (var j = 0; j < postDraws.length; j++) {
       ctx.save();
-      try { postDraws[j](ctx, W, H, t); } catch (e) {}
+      try { postDraws[j](ctx, W, H, t); } catch (e) {
+        if (!firstErr) firstErr = String(e && e.message ? e.message : e);
+      }
       ctx.restore();
     }
 
@@ -446,14 +583,13 @@ class QuickJsCanvasEngine {
     }
 
     var u8 = new Uint8Array(buf.buffer, 0, ptr * 4);
-    return toBase64(u8, ptr * 4) + "\u001D" + strs.join("\u001F") + "\u001D" + JSON.stringify(ov);
+    return toBase64(u8, ptr * 4) + "\u001D" + strs.join("\u001F") + "\u001D" + JSON.stringify(ov) + "\u001D" + firstErr;
   };
 })();
 """
     }
 }
 
-// مشغّل الأوامر الثنائية مباشرة على Skia GPU (صفر تخصيص ذاكرة Zero-GC داخل الإطارات)
 class SkiaCommandReplayer {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

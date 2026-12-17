@@ -39,6 +39,11 @@ data class Clip(
     var volume: Float = 1f,
     var speed: Float = 1f,
     var uriString: String = "",
+    var customCode: String = "",
+    var propsJson: String = "{}",
+    var isVault: Boolean = false,
+    var lw: Int = 0,
+    var lh: Int = 0,
     var bitmap: Bitmap? = null,
     var player: MediaPlayer? = null,
     var retriever: MediaMetadataRetriever? = null

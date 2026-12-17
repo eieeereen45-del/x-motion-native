@@ -99,7 +99,7 @@ class NativeExportEngine(private val context: Context) {
                     }
                 }
 
-                val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() }
+                val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() } || state.clips.any { it.customCode.isNotBlank() }
                 val replayer = SkiaCommandReplayer()
                 val queue = ArrayBlockingQueue<QueuedFrame>(3)
                 var producerThread: Thread? = null
@@ -107,11 +107,12 @@ class NativeExportEngine(private val context: Context) {
                 // خيط الإنتاج المتوازي (QuickJS Producer) يعمل بالتوازي التام مع خيط التشفير العتادي
                 if (hasScripts) {
                     val scriptsSnap = state.scripts.map { it.copy() }
+                    val clipsSnap = state.clips.map { it.copy() }
                     val baseClipsJson = QuickJsCanvasEngine.buildClipsJson(state, outW, outH)
                     producerThread = Thread {
                         val qjs = QuickJsCanvasEngine()
                         try {
-                            qjs.ensureLoaded(scriptsSnap)
+                            qjs.ensureLoaded(scriptsSnap, clipsSnap)
                             for (f in 0 until totalFrames) {
                                 if (cancelled) break
                                 val curT = f.toFloat() / fps.toFloat()
