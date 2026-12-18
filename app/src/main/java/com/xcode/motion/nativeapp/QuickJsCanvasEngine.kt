@@ -361,6 +361,7 @@ class QuickJsCanvasEngine {
       get globalCompositeOperation() { return _comp; }, set globalCompositeOperation(v) { _comp = v; },
       get filter() { return _flt; }, set filter(v) { _flt = v; },
       save: function() { push1(1); },
+      __saveLayer: function(mode) { push2(36, mode || 0); },
       restore: function() { push1(2); },
       translate: function(x, y) { push3(3, +x || 0, +y || 0); },
       rotate: function(rad) { push2(4, +rad || 0); },
@@ -467,6 +468,17 @@ class QuickJsCanvasEngine {
     outElastic: function(x) { x = clamp(x); if(x===0||x===1)return x; return Math.pow(2,-10*x)*Math.sin((x*10-0.75)*(2*Math.PI/3))+1; },
     outBounce: function(x) { x = clamp(x); var n1=7.5625, d1=2.75; if(x<1/d1)return n1*x*x; if(x<2/d1)return n1*(x-=1.5/d1)*x+0.75; if(x<2.5/d1)return n1*(x-=2.25/d1)*x+0.9375; return n1*(x-=2.625/d1)*x+0.984375; },
     aeSmooth: function(x) { x = clamp(x); return x*x*(3-2*x); },
+    snappy: function(x) { x = clamp(x); return 1 - Math.pow(1 - x, 4); },
+    swift: function(x) { x = clamp(x); return 1 - Math.pow(1 - x, 3.2); },
+    whip: function(x) { x = clamp(x); return x < 0.5 ? 8*x*x*x*x : 1 - Math.pow(-2*x+2, 4)/2; },
+    expoOut: function(x) { x = clamp(x); return x >= 1 ? 1 : 1 - Math.pow(2, -10 * x); },
+    expoIn: function(x) { x = clamp(x); return x <= 0 ? 0 : Math.pow(2, 10 * x - 10); },
+    expoInOut: function(x) { x = clamp(x); if(x===0||x===1)return x; return x<0.5?Math.pow(2,20*x-10)/2:(2-Math.pow(2,-20*x+10))/2; },
+    quintInOut: function(x) { x = clamp(x); return x<0.5?16*x*x*x*x*x:1-Math.pow(-2*x+2,5)/2; },
+    backOut: function(x) { x = clamp(x); var c1=1.70158, c3=c1+1; return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2); },
+    backIn: function(x) { x = clamp(x); var c1=1.70158, c3=c1+1; return c3*x*x*x-c1*x*x; },
+    elastic: function(x) { x = clamp(x); if(x===0||x===1)return x; return Math.pow(2,-10*x)*Math.sin((x*10-0.75)*(2*Math.PI/3))+1; },
+    bounceOut: function(x) { x = clamp(x); var n1=7.5625, d1=2.75; if(x<1/d1)return n1*x*x; if(x<2/d1)return n1*(x-=1.5/d1)*x+0.75; if(x<2.5/d1)return n1*(x-=2.25/d1)*x+0.9375; return n1*(x-=2.625/d1)*x+0.984375; },
     spring: function(x) { x = clamp(x); return 1 - Math.exp(-6 * x) * Math.cos(12 * x); }
   };
 
@@ -493,6 +505,99 @@ class QuickJsCanvasEngine {
     rr: function(ctx, x, y, w, h, r) {
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, r || 0);
+    },
+    getClipBounds: function(c, W, H) {
+      if (!c) return { el: null, iw: 100, ih: 100, fit: 1, dw: 100, dh: 100, sx: 0, sy: 0, sw: 100, sh: 100, visW: 100, visH: 100, left: W*0.5-50, right: W*0.5+50, top: H*0.5-50, bottom: H*0.5+50 };
+      var el = c._el || null;
+      var sc = (c.scale !== undefined) ? c.scale : 1;
+      var iw = el ? (el.naturalWidth || el.width || 100) : 200;
+      var ih = el ? (el.naturalHeight || el.height || 100) : 80;
+      var fit = el ? Math.min((W * 0.70) / iw, (H * 0.70) / ih) : (Math.min(W, H) / 540);
+      var dw = iw * fit * sc;
+      var dh = ih * fit * sc;
+      return { el: el, iw: iw, ih: ih, fit: fit, dw: dw, dh: dh, sx: 0, sy: 0, sw: iw, sh: ih, visW: dw, visH: dh, left: c.x - dw*0.5, right: c.x + dw*0.5, top: c.y - dh*0.5, bottom: c.y + dh*0.5 };
+    },
+    groupBounds: function(list, W, H) {
+      if (!list || !list.length) return { minX: W*0.25, minY: H*0.25, maxX: W*0.75, maxY: H*0.75, w: W*0.5, h: H*0.5, cx: W*0.5, cy: H*0.5 };
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (var i = 0; i < list.length; i++) {
+        var b = M.getClipBounds(list[i], W, H);
+        if (b.left < minX) minX = b.left;
+        if (b.top < minY) minY = b.top;
+        if (b.right > maxX) maxX = b.right;
+        if (b.bottom > maxY) maxY = b.bottom;
+      }
+      if (!isFinite(minX)) return { minX: W*0.25, minY: H*0.25, maxX: W*0.75, maxY: H*0.75, w: W*0.5, h: H*0.5, cx: W*0.5, cy: H*0.5 };
+      return { minX: minX, minY: minY, maxX: maxX, maxY: maxY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY), cx: (minX + maxX) * 0.5, cy: (minY + maxY) * 0.5 };
+    },
+    drawClip: function(cCtx, c, opts) {
+      if (!c) return;
+      var o = opts || {};
+      var W = cCtx.canvas.width, H = cCtx.canvas.height;
+      var b = M.getClipBounds(c, W, H);
+      var x = (o.x !== undefined) ? o.x : c.x;
+      var y = (o.y !== undefined) ? o.y : c.y;
+      var rot = (o.rot !== undefined) ? o.rot : (c.rot || 0);
+      var sx = (o.scaleX !== undefined ? o.scaleX : 1) * (o.scale !== undefined ? o.scale : 1);
+      var sy = (o.scaleY !== undefined ? o.scaleY : 1) * (o.scale !== undefined ? o.scale : 1);
+      var alpha = (o.opacity !== undefined) ? o.opacity : 1;
+      if (alpha <= 0.002) return;
+      cCtx.save();
+      cCtx.globalAlpha = cCtx.globalAlpha * alpha;
+      cCtx.translate(x, y);
+      if (rot) cCtx.rotate((rot * Math.PI) / 180);
+      cCtx.scale(sx, sy);
+      if (b.el && b.el.__assetKey) {
+        cCtx.drawImage(b.el, -b.dw * 0.5, -b.dh * 0.5, b.dw, b.dh);
+      } else if (c.type === "text") {
+        var sz = (c.fontSize || 52) * (Math.min(W, H) / 540);
+        cCtx.fillStyle = c.color || "#FFFFFF";
+        cCtx.font = "800 " + sz + "px Tajawal";
+        cCtx.textAlign = "center";
+        cCtx.textBaseline = "middle";
+        cCtx.fillText(c.text || c.name || "", 0, 0);
+      }
+      cCtx.restore();
+    },
+    matte: function(cCtx, contentFn, maskFn, invert) {
+      if (!cCtx || typeof contentFn !== "function" || typeof maskFn !== "function") return;
+      cCtx.__saveLayer(0);
+      try { contentFn(cCtx); } catch (e) {}
+      cCtx.__saveLayer(invert ? 2 : 1);
+      try { maskFn(cCtx); } catch (e) {}
+      cCtx.restore();
+      cCtx.restore();
+    },
+    sampleCubic: function(p0, p1, p2, p3, steps) {
+      var st = steps || 32, pts = [];
+      for (var i = 0; i <= st; i++) {
+        var u = i / st, iv = 1 - u;
+        pts.push({
+          x: iv*iv*iv*p0.x + 3*iv*iv*u*p1.x + 3*iv*u*u*p2.x + u*u*u*p3.x,
+          y: iv*iv*iv*p0.y + 3*iv*iv*u*p1.y + 3*iv*u*u*p2.y + u*u*u*p3.y
+        });
+      }
+      return pts;
+    },
+    trimPath: function(cCtx, pts, startP, endP, opts) {
+      if (!pts || pts.length < 2) return;
+      var o = opts || {};
+      var s0 = clamp(startP), e0 = clamp(endP);
+      if (e0 <= s0 + 0.001) return;
+      var i0 = Math.floor(s0 * (pts.length - 1));
+      var i1 = Math.min(pts.length - 1, Math.ceil(e0 * (pts.length - 1)));
+      cCtx.save();
+      cCtx.strokeStyle = o.color || "#00FFA3";
+      cCtx.lineWidth = o.width || 8;
+      cCtx.lineCap = "round";
+      cCtx.lineJoin = "round";
+      cCtx.beginPath();
+      for (var i = i0; i <= i1; i++) {
+        if (i === i0) cCtx.moveTo(pts[i].x, pts[i].y);
+        else cCtx.lineTo(pts[i].x, pts[i].y);
+      }
+      cCtx.stroke();
+      cCtx.restore();
     },
     sfx: { _frameStart: function(){}, _frameEnd: function(){}, play: function(){}, whoosh: function(){}, pop: function(){}, click: function(){} }
   };
@@ -675,6 +780,8 @@ class SkiaCommandReplayer {
     private val rectF = RectF()
     private val srcRect = Rect()
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dstInPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private val dstOutPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
     private var fontSize = 24f
     private var fontWeight = 700
     private var textAlign = 0
@@ -864,6 +971,16 @@ class SkiaCommandReplayer {
                             canvas.drawBitmap(bmp, null, rectF, bmpPaint)
                         }
                     }
+                }
+                36 -> {
+                    val mode = a[i++].toInt()
+                    val lp: Paint? = when (mode) {
+                        1 -> dstInPaint
+                        2 -> dstOutPaint
+                        else -> null
+                    }
+                    canvas.saveLayer(null, lp)
+                    stack.add(GState(fillPaint.color, fillPaint.shader, strokePaint.color, strokePaint.shader, strokePaint.strokeWidth, globalAlpha, fontSize, fontWeight, textAlign, textBaseline))
                 }
                 else -> break
             }
