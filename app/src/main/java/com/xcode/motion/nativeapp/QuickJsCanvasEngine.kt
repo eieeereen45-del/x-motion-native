@@ -237,17 +237,20 @@ class QuickJsCanvasEngine {
 
   var b64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   function toBase64(u8, len) {
-    var out = "";
+    var parts = [];
     for (var i = 0; i < len; i += 3) {
       var a = u8[i];
       var b = (i + 1 < len) ? u8[i + 1] : 0;
       var c = (i + 2 < len) ? u8[i + 2] : 0;
       var tri = (a << 16) | (b << 8) | c;
-      out += b64Chars[(tri >> 18) & 63] + b64Chars[(tri >> 12) & 63]
-           + ((i + 1 < len) ? b64Chars[(tri >> 6) & 63] : "=")
-           + ((i + 2 < len) ? b64Chars[tri & 63] : "=");
+      parts.push(
+        b64Chars[(tri >> 18) & 63],
+        b64Chars[(tri >> 12) & 63],
+        (i + 1 < len) ? b64Chars[(tri >> 6) & 63] : "=",
+        (i + 2 < len) ? b64Chars[tri & 63] : "="
+      );
     }
-    return out;
+    return parts.join("");
   }
 
   var colorCache = Object.create(null);
@@ -979,7 +982,7 @@ class SkiaCommandReplayer {
                         2 -> dstOutPaint
                         else -> null
                     }
-                    canvas.saveLayer(null, lp)
+                    canvas.saveLayer(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), lp)
                     stack.add(GState(fillPaint.color, fillPaint.shader, strokePaint.color, strokePaint.shader, strokePaint.strokeWidth, globalAlpha, fontSize, fontWeight, textAlign, textBaseline))
                 }
                 else -> break

@@ -74,8 +74,10 @@ class NativeTimelineView(
         color = Color.parseColor("#5EEAD4"); textSize = 10.5f * dp; textAlign = Paint.Align.CENTER
     }
     private val rectF = RectF()
-    @Volatile var proxyProgress: Float = 0f
-    @Volatile var proxyReady: Boolean = false
+    @Volatile var proxyStartSec: Float = 0f
+    @Volatile var proxyEndSec: Float = 0f
+    @Volatile var bakingStartSec: Float = 0f
+    @Volatile var bakingEndSec: Float = 0f
     private val cacheBarPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun pps(): Float = state.pxPerSec * dp
@@ -281,9 +283,21 @@ class NativeTimelineView(
         canvas.drawRect(0f, 0f, w, rulerH, rulerBgPaint)
         canvas.drawLine(0f, 0f, w, 0f, borderPaint)
         canvas.drawLine(0f, rulerH, w, rulerH, borderPaint)
-        if (proxyProgress > 0.01f) {
-            cacheBarPaint.color = if (proxyReady) Color.parseColor("#34D399") else Color.parseColor("#FACC15")
-            canvas.drawRect(0f, rulerH - 2.5f * dp, w * proxyProgress.coerceIn(0f, 1f), rulerH, cacheBarPaint)
+        if (bakingEndSec > bakingStartSec + 0.05f) {
+            val bx1 = (centerX + (bakingStartSec - state.time) * p).coerceIn(0f, w)
+            val bx2 = (centerX + (bakingEndSec - state.time) * p).coerceIn(0f, w)
+            if (bx2 > bx1) {
+                cacheBarPaint.color = Color.parseColor("#FACC15")
+                canvas.drawRect(bx1, rulerH - 2.5f * dp, bx2, rulerH, cacheBarPaint)
+            }
+        }
+        if (proxyEndSec > proxyStartSec + 0.05f) {
+            val gx1 = (centerX + (proxyStartSec - state.time) * p).coerceIn(0f, w)
+            val gx2 = (centerX + (proxyEndSec - state.time) * p).coerceIn(0f, w)
+            if (gx2 > gx1) {
+                cacheBarPaint.color = Color.parseColor("#34D399")
+                canvas.drawRect(gx1, rulerH - 3f * dp, gx2, rulerH, cacheBarPaint)
+            }
         }
 
         val minSec = max(0, floor(state.time - (centerX / p)).toInt())

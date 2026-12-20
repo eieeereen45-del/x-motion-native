@@ -9,31 +9,34 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.min
 
 class ProxyCacheEngine(private val context: Context) {
 
     @Volatile private var cancelled = false
     @Volatile private var workerThread: Thread? = null
+    private var useSlotA = true
 
     private data class QueuedFrame(val idx: Int, val t: Float, val decoded: DecodedFrame?)
 
     fun cancel() {
         cancelled = true
-        try { workerThread?.join(400) } catch (_: Exception) {}
+        try { workerThread?.join(500) } catch (_: Exception) {}
         workerThread = null
     }
 
-    fun buildProxyAsync(
+    fun buildWindowAsync(
         sourceState: ProjectState,
         assetBitmaps: Map<String, Bitmap>,
-        onProgress: (Float) -> Unit,
-        onReady: (File) -> Unit,
+        windowStartSec: Float,
+        windowDurSec: Float = 20f,
+        onProgress: (startSec: Float, bakedEndSec: Float) -> Unit,
+        onReady: (file: File, startSec: Float, endSec: Float) -> Unit,
         onCancelled: () -> Unit
     ) {
         cancel()
         cancelled = false
 
-        // أخذ نسخة آمنة من حالة المشروع لمنع أي تضارب مع خيط الواجهة
         val snapState = ProjectState().apply {
             ratioIdx = sourceState.ratioIdx
             duration = sourceState.duration
@@ -41,34 +44,38 @@ class ProxyCacheEngine(private val context: Context) {
             scripts.addAll(sourceState.scripts.map { it.copy() })
         }
         val bmpSnap = HashMap(assetBitmaps)
+        val slotName = if (useSlotA) "xm_proxy_a.mp4" else "xm_proxy_b.mp4"
+        useSlotA = !useSlotA
 
         val t = Thread {
             var encoder: MediaCodec? = null
             var muxer: MediaMuxer? = null
             var inputSurface: android.view.Surface? = null
             var muxerStarted = false
-            val tmpFile = File(context.cacheDir, "xm_proxy_tmp_${System.currentTimeMillis()}.mp4")
-            val finalFile = File(context.cacheDir, "xm_proxy_ready.mp4")
+            val tmpFile = File(context.cacheDir, "tmp_$slotName")
+            val finalFile = File(context.cacheDir, slotName)
 
             try {
                 val fps = 30
                 val targetShort = 480
-                val bitrate = 2_800_000
+                val bitrate = 2_400_000
 
                 val r = snapState.currentRatio
                 val scale = targetShort.toFloat() / minOf(r.w, r.h).toFloat()
                 val outW = ((r.w * scale).toInt()) and 1.inv()
                 val outH = ((r.h * scale).toInt()) and 1.inv()
 
-                val totalDur = max(1f, snapState.clips.maxOfOrNull { it.start + it.dur } ?: snapState.duration.coerceAtMost(15f))
-                val totalFrames = ceil(totalDur * fps).toInt().coerceAtLeast(1)
+                val projectDur = max(1f, snapState.clips.maxOfOrNull { it.start + it.dur } ?: snapState.duration.coerceAtMost(20f))
+                val startSec = windowStartSec.coerceIn(0f, max(0f, projectDur - 0.5f))
+                val endSec = min(projectDur, startSec + windowDurSec)
+                val segDur = max(0.5f, endSec - startSec)
+                val totalFrames = ceil(segDur * fps).toInt().coerceAtLeast(1)
                 val frameDurUs = 1_000_000L / fps
 
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                    // إطار مفتاحي كل ثانية لجعل السحب والتقديم فورياً
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 }
 
@@ -132,7 +139,7 @@ class ProxyCacheEngine(private val context: Context) {
                             qjs.ensureLoaded(snapState.scripts, snapState.clips, szObj.toString())
                             for (f in 0 until totalFrames) {
                                 if (cancelled) break
-                                val curT = f.toFloat() / fps.toFloat()
+                                val curT = startSec + (f.toFloat() / fps.toFloat())
                                 val dec = qjs.evaluateFrame(curT, outW, outH, baseClipsJson)
                                 while (!cancelled && !queue.offer(QueuedFrame(f, curT, dec), 40, TimeUnit.MILLISECONDS)) {}
                             }
@@ -147,7 +154,7 @@ class ProxyCacheEngine(private val context: Context) {
 
                 for (f in 0 until totalFrames) {
                     if (cancelled) throw InterruptedException()
-                    val curT = f.toFloat() / fps.toFloat()
+                    val curT = startSec + (f.toFloat() / fps.toFloat())
                     val decoded = if (hasScripts) {
                         var item: QueuedFrame? = null
                         while (!cancelled && item == null) {
@@ -175,7 +182,7 @@ class ProxyCacheEngine(private val context: Context) {
                     drain(false)
 
                     if (f % 8 == 0 || f == totalFrames - 1) {
-                        onProgress((f + 1).toFloat() / totalFrames.toFloat())
+                        onProgress(startSec, curT)
                     }
                 }
 
@@ -196,8 +203,7 @@ class ProxyCacheEngine(private val context: Context) {
 
                 if (finalFile.exists()) finalFile.delete()
                 tmpFile.renameTo(finalFile)
-                onProgress(1f)
-                onReady(finalFile)
+                onReady(finalFile, startSec, endSec)
             } catch (_: Throwable) {
                 try { encoder?.stop(); encoder?.release() } catch (_: Exception) {}
                 try { inputSurface?.release() } catch (_: Exception) {}
