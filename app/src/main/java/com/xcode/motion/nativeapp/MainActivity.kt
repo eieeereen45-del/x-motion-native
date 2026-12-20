@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private val state = ProjectState()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val audioFileCache = ConcurrentHashMap<String, File>()
+    private val videoRawCache = ConcurrentHashMap<String, File>()
+    private lateinit var videoProxyTranscoder: VideoProxyTranscoder
+    @Volatile private var isEditingActive = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootFrame: FrameLayout
@@ -301,6 +304,38 @@ class MainActivity : Activity() {
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
                 bitmapCache[assetKey] = bmp
             } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun setEditingActive(editing: Boolean) {
+            isEditingActive = editing
+            runOnUiThread {
+                if (editing) {
+                    cancelAllProxyWork(releasePlayer = false)
+                    setProxyVisible(false)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveVideoChunk(clipId: String, base64Chunk: String, append: Boolean) {
+            try {
+                val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val f = File(cacheDir, "vraw_$safe.mp4")
+                val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
+                FileOutputStream(f, append).use { it.write(bytes) }
+                videoRawCache[clipId] = f
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun requestVideoProxy(clipId: String) {
+            if (isExporting) return
+            val raw = videoRawCache[clipId] ?: return
+            videoProxyTranscoder.enqueue(clipId, raw) { id, proxyFile ->
+                val url = "file://" + proxyFile.absolutePath
+                evalJs("window.XNativeBridge && window.XNativeBridge.onVideoProxyReady(, )")
+            }
         }
 
         @JavascriptInterface
