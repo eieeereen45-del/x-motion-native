@@ -253,8 +253,8 @@ class VideoProxyTranscoder(private val context: Context) {
             EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numCfg, 0)
 
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], encodeSurface, intArrayOf(EGL14.EGL_NONE), 0)
+            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0]!!, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0]!!, encodeSurface, intArrayOf(EGL14.EGL_NONE), 0)
             EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
 
             val texs = IntArray(1)
@@ -306,17 +306,12 @@ class VideoProxyTranscoder(private val context: Context) {
         }
 
         override fun onFrameAvailable(st: SurfaceTexture?) {
-            frameLock.withLock {
-                frameAvailable = true
-                frameCond.signalAll()
-            }
+            frameLock.withLock { frameAvailable = true; frameCond.signalAll() }
         }
 
         fun awaitNewFrame(): Boolean {
             frameLock.withLock {
-                if (!frameAvailable) {
-                    try { frameCond.await(450, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return false }
-                }
+                if (!frameAvailable) { try { frameCond.await(450, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return false } }
                 if (!frameAvailable) return false
                 frameAvailable = false
             }
