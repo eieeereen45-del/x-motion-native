@@ -10,6 +10,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // محوّل بروكسي عتادي GPU-to-GPU (480p · Short-GOP) لتسريع البحث والتعديل في طبقات الفيديو
 class VideoProxyTranscoder(private val context: Context) {
@@ -214,7 +217,8 @@ class VideoProxyTranscoder(private val context: Context) {
         private var aTexHandle = 0
         private var uStMatrixHandle = 0
         private val stMatrix = FloatArray(16)
-        private val frameSync = Object()
+        private val frameLock = ReentrantLock()
+        private val frameCond = frameLock.newCondition()
         @Volatile private var frameAvailable = false
 
         val surfaceTexture: SurfaceTexture
@@ -302,16 +306,16 @@ class VideoProxyTranscoder(private val context: Context) {
         }
 
         override fun onFrameAvailable(st: SurfaceTexture?) {
-            synchronized(frameSync) {
+            frameLock.withLock {
                 frameAvailable = true
-                frameSync.notifyAll()
+                frameCond.signalAll()
             }
         }
 
         fun awaitNewFrame(): Boolean {
-            synchronized(frameSync) {
+            frameLock.withLock {
                 if (!frameAvailable) {
-                    try { frameSync.wait(450) } catch (_: InterruptedException) { return false }
+                    try { frameCond.await(450, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { return false }
                 }
                 if (!frameAvailable) return false
                 frameAvailable = false
