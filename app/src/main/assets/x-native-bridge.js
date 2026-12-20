@@ -109,6 +109,23 @@
   `;
   document.head.appendChild(stEl);
 
+  window.__xmProxyActive = false;
+  (function hookProxyDrawSkip() {
+    var installed = false;
+    function tryWrap() {
+      if (installed || typeof window.drawFrame !== "function") return;
+      installed = true;
+      var origDraw = window.drawFrame;
+      window.drawFrame = function () {
+        if (window.__xmProxyActive) return;
+        return origDraw.apply(this, arguments);
+      };
+    }
+    tryWrap();
+    setTimeout(tryWrap, 400);
+    setTimeout(tryWrap, 1200);
+  })();
+
   window.toast = function (msg) {
     try { window.XNative.showToast(String(msg || '')); } catch (e) {}
   };
@@ -142,7 +159,19 @@
     silenceAllWebAudio();
   }
 
+  function reportStageBounds() {
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const stCv = document.getElementById("stage-canvas");
+    if (stCv && window.XNative.setStageNorm) {
+      const r = stCv.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        window.XNative.setStageNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+      }
+    }
+  }
   function reportTimelineBounds() {
+    reportStageBounds();
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
     const tlEl = document.querySelector('.timeline-wrap');
@@ -297,6 +326,9 @@
     const json = JSON.stringify(payload);
     if (!force && json === lastSyncSig) return;
     lastSyncSig = json;
+    trackedWebImages.forEach((im, url) => {
+      if (im && im.complete && im.naturalWidth > 0 && !uploadedAssets.has(url)) rasterizeAndUpload(url, im, 384);
+    });
     window.XNative.syncState(json);
   }
 
@@ -313,6 +345,10 @@
   }
 
   window.XNativeBridge = {
+    onProxyDisplayState(active) {
+      window.__xmProxyActive = !!active;
+      if (!active) requestStageRepaint();
+    },
     onForcePause() {
       forcePauseWeb();
       syncToNative(true);
