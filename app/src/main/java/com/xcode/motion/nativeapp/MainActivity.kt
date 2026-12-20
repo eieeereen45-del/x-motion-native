@@ -33,16 +33,23 @@ class MainActivity : Activity() {
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val audioFileCache = ConcurrentHashMap<String, File>()
     private val videoRawCache = ConcurrentHashMap<String, File>()
-    private lateinit var videoProxyTranscoder: VideoProxyTranscoder
-    @Volatile private var isEditingActive = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var proxyStageView: ProxyStageView
     private lateinit var timelineView: NativeTimelineView
     private lateinit var toastView: TextView
+    private lateinit var proxyEngine: ProxyCacheEngine
+    private lateinit var videoProxyTranscoder: VideoProxyTranscoder
 
     @Volatile private var modalOpen = true
+    @Volatile private var isExporting = false
+    @Volatile private var isProxyBaking = false
+    @Volatile private var isEditingActive = false
+
+    private var lastProxySig = ""
+    private var pendingBakeRunnable: Runnable? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var exporter: NativeExportEngine? = null
     private var hideToastRunnable: Runnable? = null
@@ -68,7 +75,18 @@ class MainActivity : Activity() {
             state.time = nextT
             timelineView.syncFromEngine()
 
-            if (nanos - lastJsPushNanos >= 30_000_000L) {
+            if (proxyStageView.visibility == View.VISIBLE) {
+                if (!proxyStageView.covers(nextT)) {
+                    setProxyVisible(false)
+                } else if (!isProxyBaking && !isExporting &&
+                    nextT > proxyStageView.windowEndSec - 6f &&
+                    proxyStageView.windowEndSec < state.duration - 0.5f
+                ) {
+                    launchWindowBake(nextT, 20f)
+                }
+            }
+
+            if (proxyStageView.visibility != View.VISIBLE && nanos - lastJsPushNanos >= 30_000_000L) {
                 lastJsPushNanos = nanos
                 evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($nextT, false)")
             }
@@ -76,17 +94,107 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setProxyVisible(show: Boolean) {
+        val actual = show && !modalOpen && proxyStageView.isReady
+        proxyStageView.visibility = if (actual) View.VISIBLE else View.INVISIBLE
+        evalJs("window.XNativeBridge && window.XNativeBridge.onProxyDisplayState($actual)")
+    }
+
+    private fun cancelAllProxyWork(releasePlayer: Boolean) {
+        pendingBakeRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingBakeRunnable = null
+        isProxyBaking = false
+        proxyEngine.cancel()
+        if (releasePlayer) {
+            proxyStageView.invalidateProxy()
+            setProxyVisible(false)
+            timelineView.proxyStartSec = 0f
+            timelineView.proxyEndSec = 0f
+        }
+        timelineView.bakingStartSec = 0f
+        timelineView.bakingEndSec = 0f
+        timelineView.invalidate()
+    }
+
+    private fun launchWindowBake(fromSec: Float, windowDur: Float = 20f) {
+        if (isExporting || isEditingActive) return
+        val hasContent = state.clips.any { it.type != ClipType.AUDIO } ||
+                state.scripts.any { it.enabled && it.code.isNotBlank() }
+        if (!hasContent) return
+
+        isProxyBaking = true
+        proxyEngine.buildWindowAsync(
+            sourceState = state,
+            assetBitmaps = HashMap(bitmapCache),
+            windowStartSec = fromSec,
+            windowDurSec = windowDur,
+            onProgress = { s0, curEnd ->
+                runOnUiThread {
+                    timelineView.bakingStartSec = s0
+                    timelineView.bakingEndSec = curEnd
+                    timelineView.invalidate()
+                }
+            },
+            onReady = { file, s0, e0 ->
+                runOnUiThread {
+                    isProxyBaking = false
+                    timelineView.bakingStartSec = 0f
+                    timelineView.bakingEndSec = 0f
+                    if (isExporting) return@runOnUiThread
+                    val autoT = if (state.playing) state.time else null
+                    proxyStageView.loadProxyWindow(file, s0, e0, autoT)
+                    timelineView.proxyStartSec = s0
+                    timelineView.proxyEndSec = e0
+                    timelineView.invalidate()
+                    if (state.playing && !modalOpen && state.time in s0..e0) {
+                        setProxyVisible(true)
+                    }
+                }
+            },
+            onCancelled = {
+                runOnUiThread {
+                    isProxyBaking = false
+                    timelineView.bakingStartSec = 0f
+                    timelineView.bakingEndSec = 0f
+                    timelineView.invalidate()
+                }
+            }
+        )
+    }
+
+    private fun scheduleProxyBake(sig: String) {
+        if (isExporting || isEditingActive || sig == lastProxySig) return
+        lastProxySig = sig
+        cancelAllProxyWork(releasePlayer = true)
+        val hasContent = state.clips.any { it.type != ClipType.AUDIO } ||
+                state.scripts.any { it.enabled && it.code.isNotBlank() }
+        if (!hasContent) return
+        val r = Runnable {
+            if (!isExporting && !isEditingActive) launchWindowBake(state.time, 20f)
+        }
+        pendingBakeRunnable = r
+        mainHandler.postDelayed(r, 900)
+    }
+
     private fun startNativeClock(fromSec: Float) {
         state.time = fromSec.coerceIn(0f, state.duration)
         state.playing = true
         playStartNanos = 0L
         lastJsPushNanos = 0L
+        if (proxyStageView.covers(state.time) && !modalOpen) {
+            setProxyVisible(true)
+            proxyStageView.playFrom(state.time)
+        } else {
+            setProxyVisible(false)
+        }
         Choreographer.getInstance().removeFrameCallback(frameCb)
         Choreographer.getInstance().postFrameCallback(frameCb)
     }
 
     private fun stopNativeClock() {
         state.playing = false
+        proxyStageView.pauseOnly()
+        setProxyVisible(false)
         Choreographer.getInstance().removeFrameCallback(frameCb)
     }
 
@@ -102,7 +210,6 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
         }
 
-        // 1) الواجهة الكاملة + مسرح العرض الحقيقي (يعرض جميع السكريبتات والصور والخزنة 100%)
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0B0E0E"))
             settings.apply {
@@ -163,7 +270,11 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        // 2) التايملاين الأصلي 120Hz (فوق .timeline-wrap فقط دون تغطية المسرح أبداً)
+        proxyEngine = ProxyCacheEngine(this)
+        videoProxyTranscoder = VideoProxyTranscoder(this)
+        proxyStageView = ProxyStageView(this).apply { visibility = View.INVISIBLE }
+        rootFrame.addView(proxyStageView, FrameLayout.LayoutParams(1, 1))
+
         timelineView = NativeTimelineView(
             context = this,
             state = state,
@@ -172,14 +283,24 @@ class MainActivity : Activity() {
                 evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
             },
             onScrub = { sec ->
-                stopNativeClock()
-                val now = System.nanoTime()
-                if (now - lastJsPushNanos >= 24_000_000L) {
-                    lastJsPushNanos = now
-                    evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
+                state.playing = false
+                Choreographer.getInstance().removeFrameCallback(frameCb)
+                val hasScripts = state.scripts.any { it.enabled && it.code.isNotBlank() } ||
+                        state.clips.any { it.customCode.isNotBlank() }
+                if (hasScripts && proxyStageView.covers(sec) && !modalOpen) {
+                    setProxyVisible(true)
+                    proxyStageView.pauseAndSeek(sec)
+                } else {
+                    setProxyVisible(false)
+                    val now = System.nanoTime()
+                    if (now - lastJsPushNanos >= 24_000_000L) {
+                        lastJsPushNanos = now
+                        evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
+                    }
                 }
             },
             onSelectClip = { id ->
+                setProxyVisible(false)
                 state.selectedId = id
                 val jsId = if (id != null) "'$id'" else "null"
                 evalJs("window.XNativeBridge && window.XNativeBridge.onSelectClip($jsId)")
@@ -190,7 +311,6 @@ class MainActivity : Activity() {
         ).apply { visibility = View.INVISIBLE }
         rootFrame.addView(timelineView, FrameLayout.LayoutParams(1, 1))
 
-        // 3) إشعار x$ العائم بخط Tajawal
         toastView = TextView(this).apply {
             setTextColor(Color.parseColor("#E2F8F3"))
             textSize = 12f
@@ -271,6 +391,23 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun setStageNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
+            runOnUiThread {
+                val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
+                val rh = rootFrame.height.takeIf { it > 0 } ?: return@runOnUiThread
+                val lp = proxyStageView.layoutParams as FrameLayout.LayoutParams
+                val l = (nl * rw).toInt()
+                val t = (nt * rh).toInt()
+                val w = (nw * rw).toInt().coerceAtLeast(2)
+                val h = (nh * rh).toInt().coerceAtLeast(2)
+                if (lp.leftMargin != l || lp.topMargin != t || lp.width != w || lp.height != h) {
+                    lp.leftMargin = l; lp.topMargin = t; lp.width = w; lp.height = h
+                    proxyStageView.layoutParams = lp
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun setTimelineNorm(nl: Float, nt: Float, nw: Float, nh: Float) {
             runOnUiThread {
                 val rw = rootFrame.width.takeIf { it > 0 } ?: return@runOnUiThread
@@ -294,16 +431,8 @@ class MainActivity : Activity() {
             modalOpen = open
             runOnUiThread {
                 timelineView.visibility = if (open) View.INVISIBLE else View.VISIBLE
+                if (open) setProxyVisible(false)
             }
-        }
-
-        @JavascriptInterface
-        fun registerAssetBitmap(assetKey: String, base64Png: String) {
-            try {
-                val bytes = Base64.decode(base64Png, Base64.DEFAULT)
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
-                bitmapCache[assetKey] = bmp
-            } catch (_: Exception) {}
         }
 
         @JavascriptInterface
@@ -334,8 +463,17 @@ class MainActivity : Activity() {
             val raw = videoRawCache[clipId] ?: return
             videoProxyTranscoder.enqueue(clipId, raw) { id, proxyFile ->
                 val url = "file://" + proxyFile.absolutePath
-                evalJs("window.XNativeBridge && window.XNativeBridge.onVideoProxyReady(, )")
+                evalJs("window.XNativeBridge && window.XNativeBridge.onVideoProxyReady('$id', '$url')")
             }
+        }
+
+        @JavascriptInterface
+        fun registerAssetBitmap(assetKey: String, base64Png: String) {
+            try {
+                val bytes = Base64.decode(base64Png, Base64.DEFAULT)
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+                bitmapCache[assetKey] = bmp
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface
@@ -431,6 +569,10 @@ class MainActivity : Activity() {
                     }
 
                     timelineView.invalidate()
+                    val sig = "${state.ratioIdx}|${state.clips.size}|" +
+                        state.clips.joinToString(",") { "${it.id}:${it.start}:${it.dur}:${it.x}:${it.y}:${it.scale}:${it.rot}:${it.opacity}:${it.text}:${it.customCode.length}:${it.bitmap != null}" } +
+                        "|" + state.scripts.joinToString(",") { "${it.id}:${it.enabled}:${it.code.length}" }
+                    scheduleProxyBake(sig)
                 } catch (_: Exception) {}
             }
         }
@@ -438,7 +580,10 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun startExport(fps: Int, shortSide: Int, bitrate: Int) {
             runOnUiThread {
+                isExporting = true
                 stopNativeClock()
+                cancelAllProxyWork(releasePlayer = true)
+                videoProxyTranscoder.cancelCurrent()
                 val eng = NativeExportEngine(this@MainActivity)
                 exporter = eng
                 eng.exportMp4(
@@ -452,10 +597,12 @@ class MainActivity : Activity() {
                         evalJs("window.XNativeBridge && window.XNativeBridge.onExportProgress($pct, $spd, $rem)")
                     },
                     onDone = { path ->
+                        isExporting = false
                         val safe = path.replace("'", "")
                         evalJs("window.XNativeBridge && window.XNativeBridge.onExportDone('$safe')")
                     },
                     onError = { err ->
+                        isExporting = false
                         val safe = err.replace("'", "")
                         evalJs("window.XNativeBridge && window.XNativeBridge.onExportError('$safe')")
                     }
@@ -499,5 +646,12 @@ class MainActivity : Activity() {
         super.onPause()
         stopNativeClock()
         evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cancelAllProxyWork(releasePlayer = true)
+        proxyStageView.releasePlayer()
+        videoProxyTranscoder.shutdown()
     }
 }
