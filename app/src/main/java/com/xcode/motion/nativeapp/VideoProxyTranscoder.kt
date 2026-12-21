@@ -19,9 +19,16 @@ class VideoProxyTranscoder(private val context: Context) {
 
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var cancelled = false
+    @Volatile private var busy = false
 
-    fun cancelCurrent() {
+    fun cancelCurrent() { cancelled = true }
+
+    fun cancelAndAwait(timeoutMs: Long = 1500L) {
         cancelled = true
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (busy && System.currentTimeMillis() < deadline) {
+            try { Thread.sleep(20L) } catch (_: InterruptedException) { break }
+        }
     }
 
     fun shutdown() {
@@ -37,6 +44,7 @@ class VideoProxyTranscoder(private val context: Context) {
         cancelled = false
         executor.execute {
             if (cancelled || !rawFile.exists()) return@execute
+            busy = true
             val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val tmpFile = File(context.cacheDir, "vproxy_tmp_$safe.mp4")
             val outFile = File(context.cacheDir, "vproxy_$safe.mp4")
@@ -50,6 +58,8 @@ class VideoProxyTranscoder(private val context: Context) {
                 }
             } catch (_: Throwable) {
                 tmpFile.delete()
+            } finally {
+                busy = false
             }
         }
     }

@@ -277,7 +277,8 @@
     return fileName;
   }
 
-  async function exportMP4({ fps = 60, bitrate = 10000000, onProgress } = {}) {
+  async function exportMP4() { const b = document.querySelector("#btn-export, .export-btn"); if (b) b.click(); return ""; }
+  async function _legacyExportRemoved({ fps = 60, bitrate = 10000000, onProgress } = {}) {
     const st = getS();
     const cvs = document.getElementById('stage-canvas') || document.querySelector('canvas');
     if (!st || !Array.isArray(st.clips) || !st.clips.length || !cvs) throw new Error('لا توجد طبقات للتصدير');
@@ -406,27 +407,9 @@
 
   // واجهة التصدير النظيفة + زرا .x$
   const ov = document.createElement('div');
-  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:99999;background:rgba(7,9,14,0.94);flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;font-family:sans-serif;';
-  ov.innerHTML = '<div style="font-size:15px;font-weight:800;color:#2DD4BF;">تصدير عتادي 60fps (XCore WebCodecs)</div>'
-    + '<div style="width:240px;height:8px;background:#1E293B;border-radius:99px;overflow:hidden;"><div id="xc-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#2DD4BF,#60A5FA);"></div></div>'
-    + '<div id="xc-pct" style="font-size:13px;font-weight:700;color:#94A3B8;">0%</div>';
-  document.body.appendChild(ov);
+  // أُزيلت واجهة التصدير القديمة XCore WebCodecs
 
-  document.addEventListener('click', async (e) => {
-    const btn = e.target && e.target.closest ? e.target.closest('#btn-export') : null;
-    if (!btn) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    ov.style.display = 'flex';
-    const bar = document.getElementById('xc-bar'), pct = document.getElementById('xc-pct');
-    try {
-      const f = await exportMP4({ fps: 60, onProgress: p => { bar.style.width = p + '%'; pct.textContent = p + '%'; } });
-      ov.style.display = 'none';
-      if (typeof toast === 'function') toast('تم الحفظ في Download/x_motion_exports/' + f);
-    } catch (err) {
-      ov.style.display = 'none';
-      if (typeof toast === 'function') toast('خطأ التصدير: ' + (err.message || err));
-    }
-  }, true);
+  // تم نقل التصدير حصرياً إلى NativeExportEngine (QuickJS + MediaCodec)
 
   const saveBtn = document.getElementById('btn-save-proj');
   if (saveBtn && saveBtn.parentNode && !document.getElementById('btn-exp-xdollar')) {

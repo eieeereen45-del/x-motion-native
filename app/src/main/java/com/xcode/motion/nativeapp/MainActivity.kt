@@ -583,7 +583,7 @@ class MainActivity : Activity() {
                 isExporting = true
                 stopNativeClock()
                 cancelAllProxyWork(releasePlayer = true)
-                videoProxyTranscoder.cancelCurrent()
+                videoProxyTranscoder.cancelAndAwait(1500L)
                 val eng = NativeExportEngine(this@MainActivity)
                 exporter = eng
                 eng.exportMp4(
@@ -593,6 +593,7 @@ class MainActivity : Activity() {
                     bitrate = bitrate,
                     assetBitmaps = HashMap(bitmapCache),
                     audioFiles = HashMap(audioFileCache),
+                    videoFiles = HashMap(videoRawCache),
                     onProgress = { pct, spd, rem ->
                         evalJs("window.XNativeBridge && window.XNativeBridge.onExportProgress($pct, $spd, $rem)")
                     },
