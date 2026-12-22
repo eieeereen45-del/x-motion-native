@@ -1,4 +1,4 @@
-/* === x$ Native Hybrid Bridge v22 (Event-Driven Sync + Guaranteed Video Upload + Zero Timer Storm) === */
+/* === x$ Native Hybrid Bridge v23 (Low-Reflow Tools + Adaptive Frame Pacing + Guaranteed Video Export Upload) === */
 (function () {
   'use strict';
   if (!window.XNative) return;
@@ -19,7 +19,6 @@
     }
   }
 
-  // تتبّع أي new Image() تستخدمه السكريبتات (مثل أيقونات Iconify)
   (function hookImageTracker() {
     const OrigImage = window.Image;
     if (!OrigImage || OrigImage.__xmTracked) return;
@@ -82,7 +81,7 @@
   async function uploadBinaryChunks(clipId, blob, chunkFnName, commitFnName, onChunk) {
     if (!blob || !window.XNative[chunkFnName]) return false;
     const u8 = new Uint8Array(await blob.arrayBuffer());
-    const chunkSz = 262144; // 256KB لكل دفعة
+    const chunkSz = 262144;
     for (let off = 0; off < u8.length; off += chunkSz) {
       const slice = u8.subarray(off, Math.min(u8.length, off + chunkSz));
       let bin = '';
@@ -156,7 +155,7 @@
 
   const stEl = document.createElement('style');
   stEl.textContent = `
-    #stage-canvas { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }
+    #stage-canvas { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; transform: translateZ(0); will-change: transform; }
     .timeline-wrap > * { display: none !important; pointer-events: none !important; }
     body.xm-tour-active .timeline-wrap > * { display: block !important; }
     #btn-play-main, .play-btn { transform: translateY(-12px) !important; }
@@ -190,7 +189,10 @@
     if (typeof origSyncScroll === 'function') return origSyncScroll.apply(this, arguments);
   };
 
-  function silenceAllWebAudio() {
+  let audioSilenced = false;
+  function silenceAllWebAudio(force) {
+    if (!force && audioSilenced) return;
+    audioSilenced = true;
     try { if (window.XTurboAudio && window.XTurboAudio.stopAllAudio) window.XTurboAudio.stopAllAudio(); } catch (err) { logWarn('turbo-audio', err); }
     try { if (window.XCoreEngine && window.XCoreEngine.AudioEngine) window.XCoreEngine.AudioEngine.stop(); } catch (err) { logWarn('core-audio', err); }
     try { document.querySelectorAll('audio, video').forEach(el => { if (!el.paused) el.pause(); }); } catch (err) { logWarn('media-pause', err); }
@@ -198,7 +200,9 @@
 
   function forcePauseWeb() {
     const st = getS();
+    let wasPlaying = false;
     if (st && st.playing) {
+      wasPlaying = true;
       st.playing = false;
       const playBtn = document.getElementById('btn-play-main') || document.querySelector('.play-btn');
       if (playBtn) {
@@ -209,38 +213,54 @@
         }
       }
     }
-    silenceAllWebAudio();
+    silenceAllWebAudio(wasPlaying);
+    return wasPlaying;
   }
 
-  function reportLayoutBounds() {
+  let lastBoundsSig = '';
+  function reportLayoutBounds(force) {
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
     const stCv = document.getElementById('stage-canvas') || document.querySelector('.stage-wrap');
+    const tlEl = document.querySelector('.timeline-wrap');
+    let sig = vw + 'x' + vh;
     if (stCv && window.XNative.setStageNorm) {
       const r = stCv.getBoundingClientRect();
       if (r.width > 20 && r.height > 20) {
-        window.XNative.setStageNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+        sig += `|s:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+        if (force || sig !== lastBoundsSig) {
+          window.XNative.setStageNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+        }
       }
     }
-    const tlEl = document.querySelector('.timeline-wrap');
     if (tlEl && window.XNative.setTimelineNorm) {
       const r = tlEl.getBoundingClientRect();
       if (r.width > 20 && r.height > 20) {
-        window.XNative.setTimelineNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+        sig += `|t:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+        if (force || sig !== lastBoundsSig) {
+          window.XNative.setTimelineNorm(r.left / vw, r.top / vh, r.width / vw, r.height / vh);
+        }
       }
     }
+    lastBoundsSig = sig;
   }
 
   let wasTourOpen = false;
   let lastModalState = null;
-  function checkModals() {
+  let lastModalCheckAt = 0;
+  function checkModals(force) {
+    const now = performance.now();
+    if (!force && now - lastModalCheckAt < 140) return;
+    lastModalCheckAt = now;
+
     let open = false;
     let tourOpen = false;
-    const vw = window.innerWidth || 1;
-    const vh = window.innerHeight || 1;
+
+    const expEl = document.getElementById('xm-native-exp-modal');
+    if (expEl && expEl.style.display === 'flex') open = true;
 
     const tourOv = document.getElementById('xm-g-ov');
-    if (tourOv && getComputedStyle(tourOv).display !== 'none') {
+    if (tourOv && tourOv.style.display !== 'none' && getComputedStyle(tourOv).display !== 'none') {
       open = true;
       tourOpen = true;
     }
@@ -254,26 +274,28 @@
     }
 
     if (!open) {
-      const splash = document.querySelector('#x-splash-ov, #splash-ov, .splash-ov, video[src*="splash"]');
-      if (splash) {
+      const splash = document.querySelector('#x-splash-ov, #splash-ov, .splash-ov');
+      if (splash && splash.style.display !== 'none') {
         const cs = getComputedStyle(splash);
-        if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05 && splash.offsetWidth > 50) {
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0.05) {
           open = true;
         }
       }
     }
 
+    // مسار سريع: معظم النوافذ المنبثقة تستخدم .modal.open بدون قراءة getBoundingClientRect
+    if (!open && document.querySelector('.modal.open, .modal-ov.open, .popup.open, .sheet.open')) {
+      open = true;
+    }
+
     if (!open) {
-      const candidates = document.querySelectorAll('.modal, .modal-ov, .overlay, [id$="-modal"], [id$="-ov"], [id*="modal"], .popup, .sheet');
-      for (let i = 0; i < candidates.length; i++) {
-        const el = candidates[i];
-        const cs = getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width > 100 && r.height > 80 && r.left < vw && r.top < vh) {
-          open = true;
-          break;
-        }
+      const dynamicOvs = document.querySelectorAll('[id$="-modal"], [id$="-ov"]');
+      for (let i = 0; i < dynamicOvs.length; i++) {
+        const el = dynamicOvs[i];
+        if (el.id === 'xm-native-exp-modal' || el.id === 'xm-g-ov') continue;
+        if (el.classList.contains('open')) { open = true; break; }
+        const sd = el.style.display;
+        if (sd && sd !== 'none') { open = true; break; }
       }
     }
 
@@ -290,6 +312,22 @@
     return 0;
   }
 
+  let lastKeyScriptsRaw = '';
+  let cachedKeyScripts = [];
+  function getCachedKeyScripts() {
+    try {
+      const raw = localStorage.getItem('x_key_scripts_v1') || '[]';
+      if (raw !== lastKeyScriptsRaw) {
+        lastKeyScriptsRaw = raw;
+        const arr = JSON.parse(raw);
+        cachedKeyScripts = Array.isArray(arr) ? arr : [];
+      }
+    } catch (_) {
+      cachedKeyScripts = [];
+    }
+    return cachedKeyScripts;
+  }
+
   let lastSyncSig = '';
   function syncToNative(force) {
     const st = getS();
@@ -299,6 +337,13 @@
     const stageCv = document.getElementById('stage-canvas');
     const sw = (stageCv && stageCv.width) ? stageCv.width : 960;
     const sh = (stageCv && stageCv.height) ? stageCv.height : 540;
+
+    // بصمة خفيفة قبل تشغيل JSON.stringify الكامل
+    const ksList = getCachedKeyScripts();
+    const cheapSig = `${sw}x${sh}|${st.duration}|${st.selectedId || ''}|${st.pxPerSec || 90}|${lastKeyScriptsRaw.length}|` +
+      st.clips.map(c => `${c.id}:${c.track}:${c.start}:${c.dur}:${Math.round(c.x || 0)}:${Math.round(c.y || 0)}:${c.scale}:${c.rot}:${c.opacity}:${(c.text || '').length}:${(c._customCode || c.code || '').length}`).join(',');
+    if (!force && cheapSig === lastSyncSig) return;
+    lastSyncSig = cheapSig;
 
     const payload = {
       ratioIdx: detectRatioIdx(st, sw, sh),
@@ -312,7 +357,7 @@
         if (!clipCode && c._vaultId && window.Vault && typeof window.Vault.get === 'function') {
           try { const vi = window.Vault.get(c._vaultId || c._vaultName); if (vi && vi.code) clipCode = vi.code; } catch (err) { logWarn('vault-get', err); }
         }
-        if (!clipCode && c.type === 'image' && c._el) rasterizeAsset(String(c.id), c._el, 1080, true);
+        if (force && !clipCode && c.type === 'image' && c._el) rasterizeAsset(String(c.id), c._el, 1080, true);
         const nx = (typeof c.x === 'number' && isFinite(c.x)) ? (c.x / sw) : 0.5;
         const ny = (typeof c.y === 'number' && isFinite(c.y)) ? (c.y / sh) : 0.5;
         return {
@@ -341,28 +386,30 @@
           lh: Number(c._lh || 0)
         };
       }),
-      keyScripts: (() => {
-        try { return JSON.parse(localStorage.getItem('x_key_scripts_v1') || '[]'); } catch (_) { return []; }
-      })()
+      keyScripts: ksList
     };
 
-    const json = JSON.stringify(payload);
-    if (!force && json === lastSyncSig) return;
-    lastSyncSig = json;
-    trackedWebImages.forEach((im, url) => {
-      if (im && im.complete && im.naturalWidth > 0 && !uploadedAssets.has(url)) rasterizeAsset(url, im, 384, false);
-    });
-    window.XNative.syncState(json);
+    window.XNative.syncState(JSON.stringify(payload));
   }
 
   let rafDrawQueued = false;
+  let lastReportedFrameMs = 0;
+  let lastReportAt = 0;
   function requestStageRepaint() {
     if (rafDrawQueued) return;
     rafDrawQueued = true;
     requestAnimationFrame(ts => {
       rafDrawQueued = false;
       if (typeof window.drawFrame === 'function') {
+        const t0 = performance.now();
         try { window.drawFrame(ts); } catch (err) { logWarn('repaint', err); }
+        const dt = Math.round(performance.now() - t0);
+        const now = performance.now();
+        if (window.XNative.notifyJsFrameMs && (Math.abs(dt - lastReportedFrameMs) >= 12 || now - lastReportAt >= 280)) {
+          lastReportedFrameMs = dt;
+          lastReportAt = now;
+          window.XNative.notifyJsFrameMs(dt);
+        }
       }
     });
   }
@@ -373,14 +420,14 @@
       if (!active) requestStageRepaint();
     },
     onForcePause() {
-      forcePauseWeb();
-      syncToNative(true);
+      const wasPlaying = forcePauseWeb();
+      if (wasPlaying) syncToNative(false);
     },
     onTimeChanged(sec, isScrub) {
       const st = getS();
       if (!st) return;
       st.time = sec;
-      if (isScrub) silenceAllWebAudio();
+      if (isScrub) silenceAllWebAudio(false);
       requestStageRepaint();
     },
     onSelectClip(id) {
@@ -393,7 +440,6 @@
         try { window.updateInspector(); } catch (err) { logWarn('inspector', err); }
       }
       requestStageRepaint();
-      setTimeout(reportLayoutBounds, 40);
     },
     onClipTiming(id, startSec, durSec, offsetSec) {
       const st = getS();
@@ -407,9 +453,6 @@
       c._tlCommitted = true;
       if (c.start + c.dur + 2 > (st.duration || 20)) st.duration = c.start + c.dur + 2;
       requestStageRepaint();
-      if (window.XAutosave && typeof window.XAutosave.saveNow === 'function') {
-        window.XAutosave.saveNow(false);
-      }
     },
     onExportProgress(pct, spd, rem) {
       const bar = document.getElementById('xnb-bar');
@@ -421,19 +464,18 @@
       window.__xmExporting = false;
       const ov = document.getElementById('xm-native-exp-modal');
       if (ov) ov.style.display = 'none';
-      checkModals();
+      checkModals(true);
       window.toast('تم التصدير العتادي بنجاح: ' + path);
     },
     onExportError(err) {
       window.__xmExporting = false;
       const ov = document.getElementById('xm-native-exp-modal');
       if (ov) ov.style.display = 'none';
-      checkModals();
+      checkModals(true);
       window.toast(err || 'فشل التصدير');
     }
   });
 
-  // نافذة التصدير العتادي الحصرية (QuickJS + MediaCodec)
   const expModal = document.createElement('div');
   expModal.id = 'xm-native-exp-modal';
   expModal.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483640;background:rgba(7,10,12,0.88);align-items:center;justify-content:center;direction:rtl;font-family:Tajawal,sans-serif;';
@@ -459,7 +501,7 @@
   `;
   document.body.appendChild(expModal);
 
-  expModal.querySelector('#xnb-close').onclick = () => { expModal.style.display = 'none'; checkModals(); };
+  expModal.querySelector('#xnb-close').onclick = () => { expModal.style.display = 'none'; checkModals(true); };
   expModal.querySelector('#xnb-cancel').onclick = () => {
     window.__xmExporting = false;
     window.XNative.cancelExport();
@@ -483,23 +525,23 @@
       } catch (err) {
         window.__xmExporting = false;
         expModal.style.display = 'none';
-        checkModals();
+        checkModals(true);
         window.toast('خطأ التجهيز: ' + (err && err.message ? err.message : err));
       }
     };
   });
 
-  // مراقبة S.playing لحظياً عبر Property Hook بدلاً من setInterval كل 50ms
   let lastObservedPlaying = false;
   function notifyPlayState(nowPlaying, st) {
     if (nowPlaying === lastObservedPlaying) return;
     lastObservedPlaying = nowPlaying;
     if (nowPlaying) {
+      audioSilenced = false;
       syncToNative(true);
       window.XNative.setPlaying(true, Number((st && st.time) || 0));
     } else {
       window.XNative.setPlaying(false, Number((st && st.time) || 0));
-      silenceAllWebAudio();
+      silenceAllWebAudio(true);
     }
   }
 
@@ -530,9 +572,8 @@
   function scheduleUiSync(delayMs) {
     clearTimeout(uiSyncTimer);
     uiSyncTimer = setTimeout(() => {
-      checkModals();
+      checkModals(false);
       if (!window.__xmEditingActive && !window.__xmExporting) {
-        reportLayoutBounds();
         syncToNative(false);
       }
     }, delayMs);
@@ -544,7 +585,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       const st = getS();
-      const hasKs = (() => { try { return JSON.parse(localStorage.getItem('x_key_scripts_v1') || '[]').some(x => x.enabled && x.code); } catch (_) { return false; } })();
+      const hasKs = getCachedKeyScripts().some(x => x && x.enabled && x.code);
       if ((!st || !Array.isArray(st.clips) || !st.clips.length) && !hasKs) {
         window.toast('أضف طبقة أو سكريبت واحد على الأقل قبل التصدير');
         return;
@@ -554,28 +595,25 @@
       expModal.querySelector('#xnb-pick').style.display = 'flex';
       expModal.querySelector('#xnb-prog').style.display = 'none';
       expModal.style.display = 'flex';
-      checkModals();
+      checkModals(true);
       return;
     }
-    scheduleUiSync(80);
+    scheduleUiSync(160);
   }, true);
 
-  window.addEventListener('pointerup', () => scheduleUiSync(140), { capture: true, passive: true });
-  window.addEventListener('change', () => scheduleUiSync(120), true);
-  window.addEventListener('resize', () => { reportLayoutBounds(); checkModals(); });
+  window.addEventListener('change', () => scheduleUiSync(180), true);
+  window.addEventListener('resize', () => { reportLayoutBounds(true); checkModals(true); });
 
-  // فحص احتياطي خفيف كل ثانيتين فقط أثناء الخمول (صفر ضغط أثناء اللمس والتشغيل)
   setInterval(() => {
     hookPlayingProperty();
     const st = getS();
     if (st) notifyPlayState(!!st.playing, st);
-    checkModals();
+    checkModals(false);
     if (!window.__xmEditingActive && !window.__xmExporting && (!st || !st.playing)) {
-      reportLayoutBounds();
       syncToNative(false);
     }
-  }, 2000);
+  }, 3000);
 
-  setTimeout(() => { hookPlayingProperty(); checkModals(); reportLayoutBounds(); syncToNative(true); requestStageRepaint(); }, 300);
-  setTimeout(() => { hookPlayingProperty(); checkModals(); reportLayoutBounds(); syncToNative(true); }, 1100);
+  setTimeout(() => { hookPlayingProperty(); checkModals(true); reportLayoutBounds(true); syncToNative(true); requestStageRepaint(); }, 300);
+  setTimeout(() => { hookPlayingProperty(); checkModals(true); reportLayoutBounds(true); syncToNative(false); }, 1100);
 })();

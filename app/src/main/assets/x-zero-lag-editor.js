@@ -1,11 +1,11 @@
-/* === x$ Zero-Lag Editor v22 (Safe Edit Isolation + Hysteresis Video Pool + Resilient Proxy Upload) === */
+/* === x$ Zero-Lag Editor v23 (SVG Bitmap Cache + Video Seek Throttle + Warm Pool + Idle-Only Proxy) === */
 (function () {
   'use strict';
 
   const getS = () => (typeof S !== 'undefined' ? S : window.S);
   const MAX_ACTIVE_VIDEOS = 3;
-  const WAKE_PAD_SEC = 2.5;
-  const PARK_PAD_SEC = 8.0;
+  const WAKE_PAD_SEC = 4.0;
+  const PARK_PAD_SEC = 12.0;
   const MAX_PROXY_BYTES = 45 * 1024 * 1024;
   const CHUNK_BYTES = 131072;
 
@@ -23,9 +23,126 @@
   let releaseTimer = 0;
   let pendingDrag = null;
   let proxyUploading = false;
+  let lastInteractionAt = Date.now();
+
+  ['pointerdown', 'pointermove', 'input', 'click', 'keydown'].forEach(ev => {
+    window.addEventListener(ev, () => { lastInteractionAt = Date.now(); }, { capture: true, passive: true });
+  });
 
   // =========================================================================
-  // 1) مسبح الفيديوهات النشطة (يعمل فقط عند وجود فيديوهات، بحد أقصى 3 مفككات)
+  // 1) كاش تحويل صور SVG (مثل أيقونات Iconify الـ 14+) إلى Bitmap مرة واحدة
+  // =========================================================================
+  const svgBitmapCache = new WeakMap();
+  const prevDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+
+  function isSvgImg(src) {
+    if (!src || src.tagName !== 'IMG' || !src.complete || !src.naturalWidth || src.__xmSvgErr) return false;
+    const u = src.__xmOrigUrl || src.currentSrc || src.src || '';
+    return u.toLowerCase().indexOf('.svg') !== -1 || u.indexOf('data:image/svg+xml') === 0;
+  }
+
+  function getCachedSvgBitmap(img, targetW, targetH) {
+    const u = img.currentSrc || img.src || '';
+    const rw = Math.max(16, Math.min(512, Math.ceil((targetW || img.naturalWidth || 64) * 1.5)));
+    const rh = Math.max(16, Math.min(512, Math.ceil((targetH || img.naturalHeight || 64) * 1.5)));
+    const entry = svgBitmapCache.get(img);
+    if (entry && entry.src === u && entry.w >= rw * 0.75 && entry.h >= rh * 0.75) {
+      return entry.cv;
+    }
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = rw;
+      cv.height = rh;
+      const g = cv.getContext('2d');
+      prevDrawImage.call(g, img, 0, 0, rw, rh);
+      svgBitmapCache.set(img, { cv, src: u, w: rw, h: rh });
+      return cv;
+    } catch (err) {
+      img.__xmSvgErr = true;
+      logWarn('svg-cache', err);
+      return img;
+    }
+  }
+
+  if (!CanvasRenderingContext2D.prototype.drawImage.__xmSvgCached) {
+    const wrappedDrawImage = function (src, a1, a2, a3, a4, a5, a6, a7, a8) {
+      if (!window.__xmExporting && isSvgImg(src)) {
+        const len = arguments.length;
+        const dw = len === 5 ? Math.abs(a3) : (len === 9 ? Math.abs(a7) : src.naturalWidth);
+        const dh = len === 5 ? Math.abs(a4) : (len === 9 ? Math.abs(a8) : src.naturalHeight);
+        const bmp = getCachedSvgBitmap(src, dw, dh);
+        if (len === 3) return prevDrawImage.call(this, bmp, a1, a2);
+        if (len === 5) return prevDrawImage.call(this, bmp, a1, a2, a3, a4);
+        return prevDrawImage.call(this, bmp, a1, a2, a3, a4, a5, a6, a7, a8);
+      }
+      if (arguments.length === 3) return prevDrawImage.call(this, src, a1, a2);
+      if (arguments.length === 5) return prevDrawImage.call(this, src, a1, a2, a3, a4);
+      return prevDrawImage.apply(this, arguments);
+    };
+    wrappedDrawImage.__xmSvgCached = true;
+    CanvasRenderingContext2D.prototype.drawImage = wrappedDrawImage;
+  }
+
+  // =========================================================================
+  // 2) خنق currentTime للفيديو لمنع تجمد مفكك H.264 عند حافة الفيديو أو السحب
+  // =========================================================================
+  const mediaTimeDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+  if (mediaTimeDesc && mediaTimeDesc.set && mediaTimeDesc.get && !mediaTimeDesc.set.__xmSeekGuard) {
+    const guardedSet = function (val) {
+      if (window.__xmExporting || this.tagName !== 'VIDEO' || this.__xmForceSeek) {
+        return mediaTimeDesc.set.call(this, val);
+      }
+      const target = Number(val);
+      if (!isFinite(target)) return;
+      const cur = mediaTimeDesc.get.call(this) || 0;
+      const diff = Math.abs(cur - target);
+      if (diff < 0.08) return;
+
+      const st = getS();
+      const playing = !!(st && st.playing);
+      const now = performance.now();
+      const minGap = playing ? 360 : (this.seeking ? 210 : 140);
+
+      if (now - (this.__xmLastSeekAt || 0) < minGap && !(playing && diff > 0.75)) {
+        this.__xmPendingSeek = target;
+        if (!this.__xmSeekTimer) {
+          this.__xmSeekTimer = setTimeout(() => {
+            this.__xmSeekTimer = 0;
+            const pend = this.__xmPendingSeek;
+            this.__xmPendingSeek = undefined;
+            if (typeof pend === 'number' && this.readyState >= 1) {
+              try {
+                this.__xmForceSeek = true;
+                this.__xmLastSeekAt = performance.now();
+                mediaTimeDesc.set.call(this, pend);
+              } finally {
+                this.__xmForceSeek = false;
+              }
+            }
+          }, playing ? 220 : 150);
+        }
+        return;
+      }
+
+      if (this.__xmSeekTimer) {
+        clearTimeout(this.__xmSeekTimer);
+        this.__xmSeekTimer = 0;
+        this.__xmPendingSeek = undefined;
+      }
+      this.__xmLastSeekAt = now;
+      return mediaTimeDesc.set.call(this, target);
+    };
+    guardedSet.__xmSeekGuard = true;
+    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', {
+      configurable: true,
+      enumerable: true,
+      get() { return mediaTimeDesc.get.call(this); },
+      set: guardedSet
+    });
+  }
+
+  // =========================================================================
+  // 3) مسبح فيديوهات دافئ (لا يُفرغ المصدر إلا إذا تجاوز العدد 3 فيديوهات)
   // =========================================================================
   function captureVideoPoster(c) {
     const el = c && c._el;
@@ -59,9 +176,12 @@
     if (typeof seekSec === 'number' && seekSec >= 0) {
       el.addEventListener('loadedmetadata', () => {
         try {
+          el.__xmForceSeek = true;
           el.currentTime = Math.min(seekSec, Math.max(0, (el.duration || 999) - 0.05));
         } catch (err) {
           logWarn('restore-seek', err);
+        } finally {
+          el.__xmForceSeek = false;
         }
       }, { once: true });
     }
@@ -82,9 +202,8 @@
   }
 
   function manageVideoPool() {
-    if (window.__xmExporting || editIsolated) return;
     const st = getS();
-    if (!st || !Array.isArray(st.clips)) return;
+    if (window.__xmExporting || editIsolated || !st || st.playing || !Array.isArray(st.clips)) return;
 
     const videos = [];
     const t = Number(st.time || 0);
@@ -99,37 +218,33 @@
     }
     if (!videos.length) return;
 
-    // إيقاظ الفيديوهات القريبة وإيقاف البعيدة جداً فقط (Hysteresis لمنع إعادة التحميل المتكرر)
+    // إيقاظ أي فيديو نائم قرب المؤشر
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
-      const shouldWake = v.dist <= WAKE_PAD_SEC || v.selected;
-      const shouldPark = v.dist > PARK_PAD_SEC && !v.selected;
-      if (shouldWake && v.c._videoParked) {
+      if ((v.dist <= WAKE_PAD_SEC || v.selected) && v.c._videoParked) {
         const useUrl = (!v.c._proxyFailed && v.c._proxySrc) ? v.c._proxySrc : v.c._origSrc;
         const sp = Math.max(0.25, Math.min(4, Number(v.c.speed) || 1));
         const localT = Math.max(0, (t - v.start) * sp + Number(v.c.offset || v.c.inPoint || 0));
         restoreVideoSrc(v.c, useUrl, localT);
-      } else if (shouldPark && !v.c._videoParked) {
-        parkVideo(v.c);
       }
     }
 
-    // تطبيق سقف المفككات النشطة بطرد الأبعد عن المؤشر أولاً
+    // لا نُفرّغ أي مفكك فيديو إلا عند تجاوز العدد 3 فيديوهات نشطة معاً
     const active = videos.filter(v => !v.c._videoParked);
-    if (active.length > MAX_ACTIVE_VIDEOS) {
-      active.sort((a, b) => (a.selected - b.selected) || (a.dist - b.dist));
-      for (let i = active.length - 1; i >= MAX_ACTIVE_VIDEOS; i--) {
-        if (!active[i].selected && active[i].dist > 0.25) parkVideo(active[i].c);
-      }
+    if (active.length <= MAX_ACTIVE_VIDEOS) return;
+
+    active.sort((a, b) => (a.selected - b.selected) || (a.dist - b.dist));
+    for (let i = active.length - 1; i >= MAX_ACTIVE_VIDEOS; i--) {
+      if (!active[i].selected && active[i].dist > PARK_PAD_SEC) parkVideo(active[i].c);
     }
   }
 
   // =========================================================================
-  // 2) رفع بروكسي الفيديو في وقت الخمول فقط مع إلغاء آمن وحماية من التجمد
+  // 4) بروكسي الفيديو في الخمول الحقيقي فقط (>= 4s بدون لمس)
   // =========================================================================
   function attachProxyCallback() {
-    if (!window.XNativeBridge || window.XNativeBridge.__xmProxyCb22) return;
-    window.XNativeBridge.__xmProxyCb22 = true;
+    if (!window.XNativeBridge || window.XNativeBridge.__xmProxyCb23) return;
+    window.XNativeBridge.__xmProxyCb23 = true;
     window.XNativeBridge.onVideoProxyReady = function (clipId, proxyUrl) {
       const st = getS();
       if (!st || !Array.isArray(st.clips) || !proxyUrl) return;
@@ -153,6 +268,7 @@
     attachProxyCallback();
     const st = getS();
     if (proxyUploading || window.__xmExporting || editIsolated || !st || st.playing) return;
+    if (Date.now() - lastInteractionAt < 4000) return;
     if (!window.XNative || !window.XNative.requestVideoProxy || !window.XNative.saveVideoChunk) return;
     if (!Array.isArray(st.clips) || !st.clips.length) return;
 
@@ -180,7 +296,7 @@
 
       const u8 = new Uint8Array(await blob.arrayBuffer());
       for (let off = 0; off < u8.length; off += CHUNK_BYTES) {
-        if (window.__xmExporting || editIsolated || (getS() && getS().playing)) {
+        if (window.__xmExporting || editIsolated || (getS() && getS().playing) || (Date.now() - lastInteractionAt < 1200)) {
           target._proxyQueued = false;
           return;
         }
@@ -190,9 +306,9 @@
           bin += String.fromCharCode.apply(null, slice.subarray(j, j + 8192));
         }
         window.XNative.saveVideoChunk(String(target.id), btoa(bin), off > 0);
-        await new Promise(r => setTimeout(r, 12));
+        await new Promise(r => setTimeout(r, 16));
       }
-      if (typeof window.XNative.commitVideoUpload === "function") window.XNative.commitVideoUpload(String(target.id));
+      if (typeof window.XNative.commitVideoUpload === 'function') window.XNative.commitVideoUpload(String(target.id));
       window.__xmUploadedVideos = window.__xmUploadedVideos || new Set();
       window.__xmUploadedVideos.add(String(target.id));
       window.XNative.requestVideoProxy(String(target.id));
@@ -205,7 +321,7 @@
   }
 
   // =========================================================================
-  // 3) عزل الطبقة النشطة الآمن (يمنع إخفاء الخزنة/السكريبتات ويمنع سباق __xmProxyActive)
+  // 5) عزل الطبقة النشطة + تخفيض تنعيم المعاينة أثناء الحركة
   // =========================================================================
   function hasActiveKeyScripts() {
     try {
@@ -213,8 +329,7 @@
       if (!raw) return false;
       const arr = JSON.parse(raw);
       return Array.isArray(arr) && arr.some(x => x && x.enabled && x.code && String(x.code).trim());
-    } catch (err) {
-      logWarn('keyscripts-read', err);
+    } catch (_) {
       return false;
     }
   }
@@ -380,20 +495,24 @@
           try { origDrawRef(ts); } catch (err) { logWarn('repaint', err); }
         });
       }
-      manageVideoPool();
-    }, 90);
+    }, 110);
   }
 
+  let cachedStageCtx = null;
   function installDrawWrapper() {
-    if (typeof window.drawFrame !== 'function' || window.drawFrame.__xmZeroLag22) return;
+    if (typeof window.drawFrame !== 'function' || window.drawFrame.__xmZeroLag23) return;
     origDrawRef = window.drawFrame;
     const wrapped = function (ts) {
+      const st = getS();
+      const stageCv = document.getElementById('stage-canvas');
+      if (stageCv && !cachedStageCtx) cachedStageCtx = stageCv.getContext('2d');
+      if (cachedStageCtx && st && !window.__xmExporting) {
+        cachedStageCtx.imageSmoothingQuality = (st.playing || editIsolated || window.__xmEditingActive) ? 'low' : 'high';
+      }
       if (editIsolated && isolatedClipId && !window.__xmExporting) {
-        const st = getS();
-        const stageCv = document.getElementById('stage-canvas');
         const sel = st && st.clips.find(c => c.id === isolatedClipId);
         if (stageCv && sel && bgCv && fgCv && bgCv.width === stageCv.width && bgCv.height === stageCv.height) {
-          const ctx = stageCv.getContext('2d');
+          const ctx = cachedStageCtx || stageCv.getContext('2d');
           ctx.clearRect(0, 0, stageCv.width, stageCv.height);
           ctx.drawImage(bgCv, 0, 0);
           drawSingleClipFast(ctx, sel, stageCv.width, stageCv.height, true);
@@ -403,11 +522,10 @@
       }
       return origDrawRef.apply(this, arguments);
     };
-    wrapped.__xmZeroLag22 = true;
+    wrapped.__xmZeroLag23 = true;
     window.drawFrame = wrapped;
   }
 
-  // تأجيل العزل على المسرح حتى يبدأ سحب فعلي أكبر من 4px (دون نتعة عند النقر البسيط)
   document.addEventListener('pointerdown', (e) => {
     const tgt = e.target;
     if (!tgt || !tgt.closest) return;
@@ -441,8 +559,8 @@
   window.addEventListener('pointercancel', onUp, true);
   window.addEventListener('touchend', onUp, true);
 
-  setTimeout(() => { installDrawWrapper(); attachProxyCallback(); manageVideoPool(); }, 600);
-  setTimeout(() => { installDrawWrapper(); attachProxyCallback(); }, 1500);
-  setInterval(manageVideoPool, 1000);
-  setInterval(scanAndQueueVideoProxies, 3000);
+  setTimeout(() => { installDrawWrapper(); attachProxyCallback(); manageVideoPool(); }, 500);
+  setTimeout(() => { installDrawWrapper(); attachProxyCallback(); }, 1400);
+  setInterval(manageVideoPool, 1500);
+  setInterval(scanAndQueueVideoProxies, 3500);
 })();

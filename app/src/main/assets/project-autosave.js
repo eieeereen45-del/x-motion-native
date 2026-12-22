@@ -141,7 +141,7 @@
   let saveTimer = null;
   function scheduleSave() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveProjectNow(false), 450);
+    saveTimer = setTimeout(() => { if (!window.__xmEditingActive && !window.__xmExporting && !(window.S && window.S.playing)) saveProjectNow(false); }, 2500);
   }
 
   async function clearSavedProject() {

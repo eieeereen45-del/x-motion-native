@@ -48,6 +48,9 @@ class MainActivity : Activity() {
     @Volatile private var isExporting = false
     @Volatile private var isProxyBaking = false
     @Volatile private var isEditingActive = false
+    @Volatile private var isScrubbing = false
+    @Volatile private var adaptiveJsIntervalNs = 34_000_000L
+    private var scrubIdleRunnable: Runnable? = null
 
     private var lastProxySig = ""
     private var pendingBakeRunnable: Runnable? = null
@@ -87,7 +90,7 @@ class MainActivity : Activity() {
                 }
             }
 
-            if (proxyStageView.visibility != View.VISIBLE && nanos - lastJsPushNanos >= 30_000_000L) {
+            if (proxyStageView.visibility != View.VISIBLE && nanos - lastJsPushNanos >= adaptiveJsIntervalNs) {
                 lastJsPushNanos = nanos
                 evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($nextT, false)")
             }
@@ -118,7 +121,7 @@ class MainActivity : Activity() {
     }
 
     private fun launchWindowBake(fromSec: Float, windowDur: Float = 20f) {
-        if (isExporting || isEditingActive) return
+        if (isExporting || isEditingActive || isScrubbing) return
         val hasContent = state.clips.any { it.type != ClipType.AUDIO } ||
                 state.scripts.any { it.enabled && it.code.isNotBlank() }
         if (!hasContent) return
@@ -164,17 +167,17 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleProxyBake(sig: String) {
-        if (isExporting || isEditingActive || sig == lastProxySig) return
+        if (isExporting || isEditingActive || isScrubbing || state.playing || sig == lastProxySig) return
         lastProxySig = sig
         cancelAllProxyWork(releasePlayer = true)
         val hasContent = state.clips.any { it.type != ClipType.AUDIO } ||
                 state.scripts.any { it.enabled && it.code.isNotBlank() }
         if (!hasContent) return
         val r = Runnable {
-            if (!isExporting && !isEditingActive) launchWindowBake(state.time, 20f)
+            if (!isExporting && !isEditingActive && !isScrubbing && !state.playing) launchWindowBake(state.time, 20f)
         }
         pendingBakeRunnable = r
-        mainHandler.postDelayed(r, 900)
+        mainHandler.postDelayed(r, 2500)
     }
 
     private fun startNativeClock(fromSec: Float) {
@@ -280,8 +283,13 @@ class MainActivity : Activity() {
             context = this,
             state = state,
             onTouchStart = {
-                stopNativeClock()
-                evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
+                isScrubbing = true
+                cancelAllProxyWork(releasePlayer = false)
+                videoProxyTranscoder.cancelCurrent()
+                if (state.playing) {
+                    stopNativeClock()
+                    evalJs("window.XNativeBridge && window.XNativeBridge.onForcePause()")
+                }
             },
             onScrub = { sec ->
                 state.playing = false
@@ -294,11 +302,21 @@ class MainActivity : Activity() {
                 } else {
                     setProxyVisible(false)
                     val now = System.nanoTime()
-                    if (now - lastJsPushNanos >= 24_000_000L) {
+                    val minGap = if (hasScripts) maxOf(42_000_000L, adaptiveJsIntervalNs) else adaptiveJsIntervalNs
+                    if (now - lastJsPushNanos >= minGap) {
                         lastJsPushNanos = now
                         evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
                     }
                 }
+                scrubIdleRunnable?.let { mainHandler.removeCallbacks(it) }
+                val idleR = Runnable {
+                    isScrubbing = false
+                    if (!proxyStageView.covers(sec)) {
+                        evalJs("window.XNativeBridge && window.XNativeBridge.onTimeChanged($sec, true)")
+                    }
+                }
+                scrubIdleRunnable = idleR
+                mainHandler.postDelayed(idleR, 280L)
             },
             onSelectClip = { id ->
                 setProxyVisible(false)
@@ -437,8 +455,15 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun notifyJsFrameMs(ms: Int) {
+            val clamped = ms.coerceIn(16, 180)
+            adaptiveJsIntervalNs = ((clamped + 12).coerceIn(30, 180)) * 1_000_000L
+        }
+
+        @JavascriptInterface
         fun setEditingActive(editing: Boolean) {
             isEditingActive = editing
+            if (editing) videoProxyTranscoder.cancelCurrent()
             runOnUiThread {
                 if (editing) {
                     cancelAllProxyWork(releasePlayer = false)
@@ -478,7 +503,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun requestVideoProxy(clipId: String) {
-            if (isExporting) return
+            if (isExporting || isEditingActive || isScrubbing || state.playing) return
             commitVideoUpload(clipId)
             val raw = videoRawCache[clipId] ?: return
             videoProxyTranscoder.enqueue(clipId, raw) { id, proxyFile ->

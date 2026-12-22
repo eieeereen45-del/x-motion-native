@@ -7,22 +7,22 @@ import android.media.*
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
 class ProxyCacheEngine(private val context: Context) {
 
+    private val jobCounter = AtomicLong(0L)
     @Volatile private var cancelled = false
-    @Volatile private var workerThread: Thread? = null
-    private var useSlotA = true
 
     private data class QueuedFrame(val idx: Int, val t: Float, val decoded: DecodedFrame?)
 
+    // إلغاء فوري 0ms بدون join() على خيط الواجهة الرئيسي
     fun cancel() {
         cancelled = true
-        try { workerThread?.join(500) } catch (_: Exception) {}
-        workerThread = null
+        jobCounter.incrementAndGet()
     }
 
     fun buildWindowAsync(
@@ -34,8 +34,9 @@ class ProxyCacheEngine(private val context: Context) {
         onReady: (file: File, startSec: Float, endSec: Float) -> Unit,
         onCancelled: () -> Unit
     ) {
-        cancel()
+        val myJobId = jobCounter.incrementAndGet()
         cancelled = false
+        val isAborted = { jobCounter.get() != myJobId }
 
         val snapState = ProjectState().apply {
             ratioIdx = sourceState.ratioIdx
@@ -44,15 +45,14 @@ class ProxyCacheEngine(private val context: Context) {
             scripts.addAll(sourceState.scripts.map { it.copy() })
         }
         val bmpSnap = HashMap(assetBitmaps)
-        val slotName = if (useSlotA) "xm_proxy_a.mp4" else "xm_proxy_b.mp4"
-        useSlotA = !useSlotA
+        val slotName = "xm_proxy_slot_${myJobId % 3L}.mp4"
 
-        val t = Thread {
+        Thread {
             var encoder: MediaCodec? = null
             var muxer: MediaMuxer? = null
             var inputSurface: android.view.Surface? = null
             var muxerStarted = false
-            val tmpFile = File(context.cacheDir, "tmp_$slotName")
+            val tmpFile = File(context.cacheDir, "tmp_p_${myJobId}.mp4")
             val finalFile = File(context.cacheDir, slotName)
 
             try {
@@ -65,7 +65,8 @@ class ProxyCacheEngine(private val context: Context) {
                 val outW = ((r.w * scale).toInt()) and 1.inv()
                 val outH = ((r.h * scale).toInt()) and 1.inv()
 
-                val projectDur = max(1f, snapState.clips.maxOfOrNull { it.start + it.dur } ?: snapState.duration.coerceAtMost(20f))
+                val clipsEnd = snapState.clips.maxOfOrNull { it.start + it.dur } ?: 0f
+                val projectDur = max(1f, if (clipsEnd > 0.5f) clipsEnd else snapState.duration.coerceAtMost(20f))
                 val startSec = windowStartSec.coerceIn(0f, max(0f, projectDur - 0.5f))
                 val endSec = min(projectDur, startSec + windowDurSec)
                 val segDur = max(0.5f, endSec - startSec)
@@ -76,12 +77,21 @@ class ProxyCacheEngine(private val context: Context) {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 0)
                 }
 
-                val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                var enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 encoder = enc
-                enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                try {
+                    enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                } catch (_: Throwable) {
+                    try { enc.release() } catch (_: Exception) {}
+                    enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    encoder = enc
+                    format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
+
                 val surf = enc.createInputSurface()
                 inputSurface = surf
                 enc.start()
@@ -138,29 +148,29 @@ class ProxyCacheEngine(private val context: Context) {
                             }
                             qjs.ensureLoaded(snapState.scripts, snapState.clips, szObj.toString())
                             for (f in 0 until totalFrames) {
-                                if (cancelled) break
+                                if (isAborted()) break
                                 val curT = startSec + (f.toFloat() / fps.toFloat())
                                 val dec = qjs.evaluateFrame(curT, outW, outH, baseClipsJson)
-                                while (!cancelled && !queue.offer(QueuedFrame(f, curT, dec), 40, TimeUnit.MILLISECONDS)) {}
+                                while (!isAborted() && !queue.offer(QueuedFrame(f, curT, dec), 40, TimeUnit.MILLISECONDS)) {}
                             }
                         } finally {
                             qjs.close()
                         }
                     }.apply {
-                        priority = Thread.NORM_PRIORITY - 1
+                        priority = Thread.MIN_PRIORITY + 1
                         start()
                     }
                 }
 
                 for (f in 0 until totalFrames) {
-                    if (cancelled) throw InterruptedException()
+                    if (isAborted()) throw InterruptedException()
                     val curT = startSec + (f.toFloat() / fps.toFloat())
                     val decoded = if (hasScripts) {
                         var item: QueuedFrame? = null
-                        while (!cancelled && item == null) {
+                        while (!isAborted() && item == null) {
                             item = queue.poll(40, TimeUnit.MILLISECONDS)
                         }
-                        if (cancelled) throw InterruptedException()
+                        if (isAborted()) throw InterruptedException()
                         item?.decoded
                     } else null
 
@@ -175,18 +185,16 @@ class ProxyCacheEngine(private val context: Context) {
                     }
 
                     StageRenderer.render(canvas, outW, outH, snapState, curT, forExport = true, overrides = decoded?.overrides)
-                    if (decoded != null) {
-                        replayer.replay(canvas, decoded, bmpSnap)
-                    }
+                    if (decoded != null) replayer.replay(canvas, decoded, bmpSnap)
                     surf.unlockCanvasAndPost(canvas)
                     drain(false)
 
-                    if (f % 8 == 0 || f == totalFrames - 1) {
+                    if (!isAborted() && (f % 15 == 0 || f == totalFrames - 1)) {
                         onProgress(startSec, curT)
                     }
                 }
 
-                producer?.join(1500)
+                producer?.join(1200)
                 drain(true)
                 try { enc.stop(); enc.release() } catch (_: Exception) {}
                 encoder = null
@@ -195,26 +203,24 @@ class ProxyCacheEngine(private val context: Context) {
                 try { if (muxerStarted) mx.stop(); mx.release() } catch (_: Exception) {}
                 muxer = null
 
-                if (cancelled) {
+                if (isAborted()) {
                     tmpFile.delete()
-                    onCancelled()
                     return@Thread
                 }
 
                 if (finalFile.exists()) finalFile.delete()
                 tmpFile.renameTo(finalFile)
-                onReady(finalFile, startSec, endSec)
+                if (!isAborted()) onReady(finalFile, startSec, endSec)
             } catch (_: Throwable) {
                 try { encoder?.stop(); encoder?.release() } catch (_: Exception) {}
                 try { inputSurface?.release() } catch (_: Exception) {}
                 try { if (muxerStarted) muxer?.stop(); muxer?.release() } catch (_: Exception) {}
                 tmpFile.delete()
-                onCancelled()
+                if (!isAborted()) onCancelled()
             }
         }.apply {
-            priority = Thread.NORM_PRIORITY - 1
+            priority = Thread.MIN_PRIORITY + 1
             start()
         }
-        workerThread = t
     }
 }

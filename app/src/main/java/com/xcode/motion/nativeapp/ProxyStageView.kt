@@ -5,6 +5,9 @@ import android.graphics.Outline
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -16,6 +19,9 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
     private var surface: Surface? = null
     private var mediaPlayer: MediaPlayer? = null
     private var pendingFile: File? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastSeekAt = 0L
+    private var settleRunnable: Runnable? = null
 
     @Volatile var isReady: Boolean = false
         private set
@@ -54,6 +60,8 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
         pendingFile = null
         windowStartSec = 0f
         windowEndSec = 0f
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        settleRunnable = null
         releasePlayer()
     }
 
@@ -69,7 +77,7 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
                     isReady = true
                     if (autoPlayAtSec != null && covers(autoPlayAtSec)) {
                         try {
-                            seekInternal(readyMp, ((autoPlayAtSec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong())
+                            seekInternal(readyMp, ((autoPlayAtSec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong(), exact = true)
                             readyMp.start()
                         } catch (_: Exception) {}
                     }
@@ -85,8 +93,9 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
     fun playFrom(sec: Float) {
         val mp = mediaPlayer ?: return
         if (!covers(sec)) return
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
         try {
-            seekInternal(mp, ((sec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong())
+            seekInternal(mp, ((sec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong(), exact = true)
             if (!mp.isPlaying) mp.start()
         } catch (_: Exception) {}
     }
@@ -94,21 +103,42 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
     fun pauseAndSeek(sec: Float) {
         val mp = mediaPlayer ?: return
         if (!covers(sec)) return
+        val targetMs = ((sec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong()
         try {
             if (mp.isPlaying) mp.pause()
-            seekInternal(mp, ((sec - windowStartSec).coerceAtLeast(0f) * 1000f).toLong())
         } catch (_: Exception) {}
+
+        val now = SystemClock.uptimeMillis()
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            val curMp = mediaPlayer ?: return@Runnable
+            if (!covers(sec)) return@Runnable
+            try {
+                seekInternal(curMp, targetMs, exact = true)
+                lastSeekAt = SystemClock.uptimeMillis()
+            } catch (_: Exception) {}
+        }
+        settleRunnable = r
+
+        // أثناء السحب السريع: seek تقريبي فوري كل 90ms، ثم seek دقيق واحد بعد توقف الإصبع
+        if (now - lastSeekAt >= 90L) {
+            lastSeekAt = now
+            try { seekInternal(mp, targetMs, exact = false) } catch (_: Exception) {}
+        }
+        mainHandler.postDelayed(r, 150L)
     }
 
     fun pauseOnly() {
         val mp = mediaPlayer ?: return
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
         try { if (mp.isPlaying) mp.pause() } catch (_: Exception) {}
     }
 
-    private fun seekInternal(mp: MediaPlayer, ms: Long) {
+    private fun seekInternal(mp: MediaPlayer, ms: Long, exact: Boolean) {
         val clamped = ms.coerceIn(0L, mp.duration.toLong().coerceAtLeast(1L))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            mp.seekTo(clamped, MediaPlayer.SEEK_CLOSEST)
+            val mode = if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC
+            mp.seekTo(clamped, mode)
         } else {
             mp.seekTo(clamped.toInt())
         }
@@ -116,6 +146,8 @@ class ProxyStageView(context: Context) : TextureView(context), TextureView.Surfa
 
     fun releasePlayer() {
         isReady = false
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        settleRunnable = null
         try { mediaPlayer?.stop() } catch (_: Exception) {}
         try { mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
