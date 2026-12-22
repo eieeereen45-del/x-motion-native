@@ -184,8 +184,14 @@
     bind('#lo-bot',  'bottom');
   }
 
-  const obs = new MutationObserver(() => injectOrderBar());
-  obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
-  setInterval(injectOrderBar, 400);
+  let loTimer = 0;
+  function scheduleOrderBar() {
+    if (window.__xmEditingActive) return;
+    clearTimeout(loTimer);
+    loTimer = setTimeout(injectOrderBar, 70);
+  }
+  document.addEventListener("click", scheduleOrderBar, true);
+  document.addEventListener("pointerup", scheduleOrderBar, { capture: true, passive: true });
+  setTimeout(injectOrderBar, 400);
   window.XLayerOrder = { moveSelectedLayer };
 })();

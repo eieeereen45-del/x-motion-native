@@ -30,21 +30,27 @@ class NativeExportEngine(private val context: Context) {
         cancelled = true
     }
 
-    // اختيار مشفّر H.264 العتادي الصريح لتجنّب السقوط إلى الترميز البرمجي (4-7 fps)
-    private fun createBestHardwareEncoder(mime: String): MediaCodec {
+    private fun createBestHardwareEncoder(mime: String, outW: Int, outH: Int): MediaCodec {
         try {
             val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             for (info in list.codecInfos) {
                 if (!info.isEncoder) continue
-                val supports = info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-                if (!supports) continue
+                val supportsMime = info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+                if (!supportsMime) continue
                 val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     info.isHardwareAccelerated && !info.isSoftwareOnly
                 } else {
                     val n = info.name.lowercase()
                     !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && !n.contains(".sw.")
                 }
-                if (isHw) return MediaCodec.createByCodecName(info.name)
+                if (!isHw) continue
+                val caps = try { info.getCapabilitiesForType(mime) } catch (_: Throwable) { null } ?: continue
+                val supportsSurface = caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                val vc = caps.videoCapabilities
+                val supportsSize = vc == null || vc.isSizeSupported(outW, outH)
+                if (supportsSurface && supportsSize) {
+                    return MediaCodec.createByCodecName(info.name)
+                }
             }
         } catch (_: Throwable) {}
         return MediaCodec.createEncoderByType(mime)
@@ -64,7 +70,6 @@ class NativeExportEngine(private val context: Context) {
     ) {
         cancelled = false
 
-        // نسخة ثابتة آمنة من المشروع لمنع أي تداخل مع خيط الواجهة
         val snapState = ProjectState().apply {
             ratioIdx = state.ratioIdx
             duration = state.duration
@@ -91,10 +96,8 @@ class NativeExportEngine(private val context: Context) {
                 val outW = ((r.w * scale).toInt()) and 1.inv()
                 val outH = ((r.h * scale).toInt()) and 1.inv()
 
-                val totalDur = max(
-                    1f,
-                    snapState.clips.maxOfOrNull { it.start + it.dur } ?: snapState.duration.coerceAtLeast(1f)
-                )
+                val clipsEnd = snapState.clips.maxOfOrNull { it.start + it.dur } ?: 0f
+                val totalDur = max(1f, if (clipsEnd > 0.5f) clipsEnd else snapState.duration)
                 val totalFrames = ceil(totalDur * fps).toInt().coerceAtLeast(1)
                 val frameDurUs = 1_000_000L / fps
 
@@ -105,7 +108,7 @@ class NativeExportEngine(private val context: Context) {
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 }
 
-                val enc = createBestHardwareEncoder(MediaFormat.MIMETYPE_VIDEO_AVC)
+                val enc = createBestHardwareEncoder(MediaFormat.MIMETYPE_VIDEO_AVC, outW, outH)
                 encoder = enc
                 enc.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val surf = enc.createInputSurface()
@@ -152,9 +155,8 @@ class NativeExportEngine(private val context: Context) {
                 }
 
                 val hasRealVideos = snapState.clips.any { it.type == ClipType.VIDEO && vidSnap[it.id]?.exists() == true }
-                if (hasRealVideos) {
-                    compositor = GlExportCompositor(surf, outW, outH)
-                }
+                val activeCompositor = if (hasRealVideos) GlExportCompositor(surf, outW, outH) else null
+                compositor = activeCompositor
 
                 val hasScripts = snapState.scripts.any { it.enabled && it.code.isNotBlank() } ||
                         snapState.clips.any { it.customCode.isNotBlank() }
@@ -189,7 +191,6 @@ class NativeExportEngine(private val context: Context) {
 
                 var useHwCanvas = true
                 val t0 = System.nanoTime()
-                val visibleVideos = ArrayList<GlExportCompositor.VideoDrawLayer>(4)
 
                 for (f in 0 until totalFrames) {
                     if (cancelled) throw InterruptedException("تم إلغاء التصدير")
@@ -204,48 +205,70 @@ class NativeExportEngine(private val context: Context) {
                         item?.decoded
                     } else null
 
-                    if (compositor != null) {
-                        // مسار مركّب GPU (Zero-Copy): يفكّ الفيديو بالتسلسل ويدمجه مع Skia GPU
-                        visibleVideos.clear()
+                    if (activeCompositor != null) {
+                        // مسار مركّب GPU بترتيب Z-Order دقيق بين الفيديو والصور والنصوص والسكريبتات
                         val ovMap = decoded?.overrides?.associateBy { it.idx }
-                        snapState.clips.forEachIndexed { idx, c ->
-                            if (c.type == ClipType.VIDEO) {
-                                val vf = vidSnap[c.id]
-                                if (vf != null && vf.exists()) {
-                                    val ov = ovMap?.get(idx)
-                                    val st = if (ov != null && ov.start >= 0f) ov.start else c.start
-                                    val du = if (ov != null && ov.dur > 0f) ov.dur else c.dur
-                                    val op = ov?.opacity ?: c.opacity
-                                    if (op > 0.01f && curT >= st && curT <= st + du) {
-                                        val localSec = ((curT - st) * c.speed.coerceIn(0.25f, 4f) + c.offset).coerceAtLeast(0f)
-                                        visibleVideos.add(
-                                            GlExportCompositor.VideoDrawLayer(
-                                                clipId = c.id,
-                                                file = vf,
-                                                localPtsUs = (localSec * 1_000_000f).toLong(),
-                                                xNorm = ov?.x ?: c.x,
-                                                yNorm = ov?.y ?: c.y,
-                                                scale = ov?.scale ?: c.scale,
-                                                rotDeg = ov?.rot ?: c.rot,
-                                                opacity = op
-                                            )
-                                        )
-                                    }
+                        val visibleOrder = snapState.clips.mapIndexedNotNull { idx, c ->
+                            if (c.type == ClipType.AUDIO) return@mapIndexedNotNull null
+                            val ov = ovMap?.get(idx)
+                            val st = if (ov != null && ov.start >= 0f) ov.start else c.start
+                            val du = if (ov != null && ov.dur > 0f) ov.dur else c.dur
+                            val op = ov?.opacity ?: c.opacity
+                            if (op <= 0.01f || curT < st || curT > st + du) return@mapIndexedNotNull null
+                            Triple(idx, c, ov)
+                        }.sortedWith(compareBy<Triple<Int, Clip, ClipOverride?>> { it.second.track }.thenBy { it.first })
+
+                        activeCompositor.beginFrame()
+                        var overlayPassIdx = 0
+                        val pendingNonVideo = HashSet<Int>()
+
+                        fun flushNonVideo(includeScripts: Boolean) {
+                            if (pendingNonVideo.isEmpty() && !includeScripts) return
+                            val batch = HashSet(pendingNonVideo)
+                            pendingNonVideo.clear()
+                            activeCompositor.drawOverlayPass(overlayPassIdx++) { ovCanvas ->
+                                if (batch.isNotEmpty()) {
+                                    StageRenderer.render(
+                                        ovCanvas, outW, outH, snapState, curT,
+                                        forExport = true, overrides = decoded?.overrides,
+                                        transparentBg = true, skipVideoClips = true,
+                                        allowedClipIndices = batch
+                                    )
+                                }
+                                if (includeScripts && decoded != null) {
+                                    replayer.replay(ovCanvas, decoded, bmpSnap)
                                 }
                             }
                         }
 
-                        val ovCanvas = compositor.lockOverlayCanvas()
-                        StageRenderer.render(
-                            ovCanvas, outW, outH, snapState, curT,
-                            forExport = true, overrides = decoded?.overrides,
-                            transparentBg = true, skipVideoClips = true
-                        )
-                        if (decoded != null) replayer.replay(ovCanvas, decoded, bmpSnap)
-                        compositor.commitOverlayCanvas(ovCanvas)
-                        compositor.compositeAndSwap(f * frameDurUs * 1000L, visibleVideos)
+                        for ((idx, c, ov) in visibleOrder) {
+                            val vf = if (c.type == ClipType.VIDEO) vidSnap[c.id] else null
+                            if (vf != null && vf.exists()) {
+                                flushNonVideo(includeScripts = false)
+                                val st = if (ov != null && ov.start >= 0f) ov.start else c.start
+                                val op = ov?.opacity ?: c.opacity
+                                val localSec = ((curT - st) * c.speed.coerceIn(0.25f, 4f) + c.offset).coerceAtLeast(0f)
+                                activeCompositor.drawVideoLayer(
+                                    GlExportCompositor.VideoDrawLayer(
+                                        clipId = c.id,
+                                        file = vf,
+                                        localPtsUs = (localSec * 1_000_000f).toLong(),
+                                        xNorm = ov?.x ?: c.x,
+                                        yNorm = ov?.y ?: c.y,
+                                        scale = ov?.scale ?: c.scale,
+                                        rotDeg = ov?.rot ?: c.rot,
+                                        opacity = op
+                                    ),
+                                    f * frameDurUs
+                                )
+                            } else {
+                                pendingNonVideo.add(idx)
+                            }
+                        }
+                        flushNonVideo(includeScripts = decoded != null)
+                        activeCompositor.endFrame(f * frameDurUs * 1000L)
                     } else {
-                        // مسار مباشر أقصى سرعة (70-100+ fps): رسم مباشر على سطح المشفّر العتادي
+                        // مسار مباشر أقصى سرعة (>70fps) للمشاريع بدون فيديو
                         val canvas: Canvas = if (useHwCanvas) {
                             try { surf.lockHardwareCanvas() }
                             catch (_: Throwable) {

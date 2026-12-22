@@ -17,12 +17,11 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.min
 
-// مركّب GPU عبر OpenGL ES 2.0: يجمع إطارات الفيديو العتادية (SurfaceTexture) مع طبقة Skia GPU
 class GlExportCompositor(
     private val encodeSurface: Surface,
     private val outW: Int,
     private val outH: Int
-) : SurfaceTexture.OnFrameAvailableListener {
+) {
 
     data class VideoDrawLayer(
         val clipId: String,
@@ -37,6 +36,56 @@ class GlExportCompositor(
 
     private class VideoSlot(val texId: Int, val decoder: SequentialVideoDecoder)
 
+    private inner class OverlaySlot(val texId: Int, handler: Handler) : SurfaceTexture.OnFrameAvailableListener {
+        private val lock = ReentrantLock()
+        private val cond = lock.newCondition()
+        @Volatile private var available = false
+        private var useHw = true
+        val st = SurfaceTexture(texId).apply {
+            setDefaultBufferSize(outW, outH)
+            setOnFrameAvailableListener(this@OverlaySlot, handler)
+        }
+        val surface = Surface(st)
+        val matrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+
+        override fun onFrameAvailable(surfaceTexture: SurfaceTexture?) {
+            lock.withLock {
+                available = true
+                cond.signalAll()
+            }
+        }
+
+        fun renderAndBind(drawFn: (Canvas) -> Unit) {
+            val c = if (useHw) {
+                try { surface.lockHardwareCanvas() }
+                catch (_: Throwable) {
+                    useHw = false
+                    surface.lockCanvas(null)
+                }
+            } else {
+                surface.lockCanvas(null)
+            }
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            drawFn(c)
+            lock.withLock { available = false }
+            surface.unlockCanvasAndPost(c)
+            lock.withLock {
+                if (!available) {
+                    try { cond.await(200, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+                }
+                available = false
+            }
+            st.updateTexImage()
+            st.getTransformMatrix(matrix)
+        }
+
+        fun release() {
+            try { surface.release() } catch (_: Exception) {}
+            try { st.release() } catch (_: Exception) {}
+            GLES20.glDeleteTextures(1, intArrayOf(texId), 0)
+        }
+    }
+
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -48,22 +97,16 @@ class GlExportCompositor(
     private var uStMatrix = 0
     private var uAlpha = 0
 
-    private val identity = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val mvp = FloatArray(16)
-
     private val ovThread = HandlerThread("xm-ov-cb").apply { start() }
     private val ovHandler = Handler(ovThread.looper)
-    private val ovLock = ReentrantLock()
-    private val ovCond = ovLock.newCondition()
-    @Volatile private var ovAvailable = false
 
-    private var overlayTexId = 0
-    private val overlaySt: SurfaceTexture
-    private val overlaySurface: Surface
-    private var useHwOverlay = true
+    private val bgSlot: OverlaySlot
+    private val fgSlot: OverlaySlot
 
     private val videoSlots = HashMap<String, VideoSlot>()
     private val slotLastUsedPts = HashMap<String, Long>()
+    private val frameActiveVideoIds = HashSet<String>()
 
     private val quadBuf: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
@@ -87,7 +130,7 @@ class GlExportCompositor(
             EGL14.EGL_BLUE_SIZE, 8,
             EGL14.EGL_ALPHA_SIZE, 8,
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            0x3142, 1, // EGL_RECORDABLE_ANDROID
+            0x3142, 1,
             EGL14.EGL_NONE
         )
         val configs = arrayOfNulls<EGLConfig>(1)
@@ -139,11 +182,8 @@ class GlExportCompositor(
         uStMatrix = GLES20.glGetUniformLocation(program, "uStMatrix")
         uAlpha = GLES20.glGetUniformLocation(program, "uAlpha")
 
-        overlayTexId = createOesTexture()
-        overlaySt = SurfaceTexture(overlayTexId)
-        overlaySt.setDefaultBufferSize(outW, outH)
-        overlaySt.setOnFrameAvailableListener(this, ovHandler)
-        overlaySurface = Surface(overlaySt)
+        bgSlot = OverlaySlot(createOesTexture(), ovHandler)
+        fgSlot = OverlaySlot(createOesTexture(), ovHandler)
     }
 
     private fun createOesTexture(): Int {
@@ -164,49 +204,87 @@ class GlExportCompositor(
         return sh
     }
 
-    override fun onFrameAvailable(st: SurfaceTexture?) {
-        ovLock.withLock {
-            ovAvailable = true
-            ovCond.signalAll()
-        }
+    private fun bindQuadAndProgram() {
+        GLES20.glUseProgram(program)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        quadBuf.position(0)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quadBuf)
+        GLES20.glEnableVertexAttribArray(aPos)
+        quadBuf.position(2)
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quadBuf)
+        GLES20.glEnableVertexAttribArray(aTex)
     }
 
-    fun lockOverlayCanvas(): Canvas {
-        val c = if (useHwOverlay) {
-            try { overlaySurface.lockHardwareCanvas() }
-            catch (_: Throwable) {
-                useHwOverlay = false
-                overlaySurface.lockCanvas(null)
+    fun beginFrame() {
+        frameActiveVideoIds.clear()
+        GLES20.glViewport(0, 0, outW, outH)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        bindQuadAndProgram()
+    }
+
+    fun drawOverlayPass(passIdx: Int, drawFn: (Canvas) -> Unit) {
+        val slot = when (passIdx) {
+            0 -> bgSlot
+            1 -> fgSlot
+            else -> {
+                GLES20.glFinish()
+                fgSlot
             }
-        } else {
-            overlaySurface.lockCanvas(null)
         }
-        c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-        return c
+        slot.renderAndBind(drawFn)
+        bindQuadAndProgram()
+        Matrix.setIdentityM(mvp, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, slot.texId)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uStMatrix, 1, false, slot.matrix, 0)
+        GLES20.glUniform1f(uAlpha, 1f)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    fun commitOverlayCanvas(canvas: Canvas) {
-        ovLock.withLock { ovAvailable = false }
-        overlaySurface.unlockCanvasAndPost(canvas)
-        ovLock.withLock {
-            if (!ovAvailable) {
-                try { ovCond.await(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
-            }
-            ovAvailable = false
+    fun drawVideoLayer(v: VideoDrawLayer, framePtsUs: Long) {
+        if (v.opacity <= 0.01f || !v.file.exists()) return
+        frameActiveVideoIds.add(v.clipId)
+        val slot = videoSlots.getOrPut(v.clipId) {
+            val tid = createOesTexture()
+            VideoSlot(tid, SequentialVideoDecoder(v.file, tid))
         }
-        overlaySt.updateTexImage()
-        overlaySt.getTransformMatrix(identity)
+        slotLastUsedPts[v.clipId] = framePtsUs
+        if (!slot.decoder.isValid) return
+
+        slot.decoder.decodeUpTo(v.localPtsUs)
+
+        val dw = slot.decoder.dispWidth.toFloat()
+        val dh = slot.decoder.dispHeight.toFloat()
+        val fit = min((outW * 0.70f) / dw, (outH * 0.70f) / dh)
+        val hw = dw * fit * v.scale * 0.5f
+        val hh = dh * fit * v.scale * 0.5f
+
+        bindQuadAndProgram()
+        Matrix.setIdentityM(mvp, 0)
+        Matrix.translateM(mvp, 0, v.xNorm * 2f - 1f, 1f - v.yNorm * 2f, 0f)
+        Matrix.scaleM(mvp, 0, 2f / outW.toFloat(), 2f / outH.toFloat(), 1f)
+        if (v.rotDeg != 0f) Matrix.rotateM(mvp, 0, -v.rotDeg, 0f, 0f, 1f)
+        Matrix.scaleM(mvp, 0, hw, hh, 1f)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, slot.texId)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(uStMatrix, 1, false, slot.decoder.stMatrix, 0)
+        GLES20.glUniform1f(uAlpha, v.opacity.coerceIn(0f, 1f))
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    fun compositeAndSwap(ptsNanos: Long, videos: List<VideoDrawLayer>) {
-        // إدارة مسبح المفككات النشطة (إغلاق أي فيديو لم يعد مستخدماً)
-        val activeIds = videos.map { it.clipId }.toSet()
+    fun endFrame(ptsNanos: Long) {
+        val nowUs = ptsNanos / 1000L
         val iter = videoSlots.entries.iterator()
         while (iter.hasNext()) {
             val e = iter.next()
-            if (e.key !in activeIds) {
+            if (e.key !in frameActiveVideoIds) {
                 val last = slotLastUsedPts[e.key] ?: 0L
-                if (ptsNanos / 1000L - last > 800_000L) {
+                if (nowUs - last > 800_000L) {
                     e.value.decoder.release()
                     GLES20.glDeleteTextures(1, intArrayOf(e.value.texId), 0)
                     slotLastUsedPts.remove(e.key)
@@ -214,63 +292,6 @@ class GlExportCompositor(
                 }
             }
         }
-
-        GLES20.glViewport(0, 0, outW, outH)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        GLES20.glUseProgram(program)
-
-        GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-
-        quadBuf.position(0)
-        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quadBuf)
-        GLES20.glEnableVertexAttribArray(aPos)
-        quadBuf.position(2)
-        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, quadBuf)
-        GLES20.glEnableVertexAttribArray(aTex)
-
-        // 1) رسم طبقات الفيديو المفككة عتادياً بالتسلسل (Zero-Copy)
-        for (v in videos) {
-            if (v.opacity <= 0.01f || !v.file.exists()) continue
-            val slot = videoSlots.getOrPut(v.clipId) {
-                val tid = createOesTexture()
-                VideoSlot(tid, SequentialVideoDecoder(v.file, tid))
-            }
-            slotLastUsedPts[v.clipId] = ptsNanos / 1000L
-            if (!slot.decoder.isValid) continue
-
-            slot.decoder.decodeUpTo(v.localPtsUs)
-
-            val dw = slot.decoder.dispWidth.toFloat()
-            val dh = slot.decoder.dispHeight.toFloat()
-            val fit = min((outW * 0.70f) / dw, (outH * 0.70f) / dh)
-            val hw = dw * fit * v.scale * 0.5f
-            val hh = dh * fit * v.scale * 0.5f
-
-            Matrix.setIdentityM(mvp, 0)
-            Matrix.translateM(mvp, 0, v.xNorm * 2f - 1f, 1f - v.yNorm * 2f, 0f)
-            Matrix.scaleM(mvp, 0, 2f / outW.toFloat(), 2f / outH.toFloat(), 1f)
-            if (v.rotDeg != 0f) Matrix.rotateM(mvp, 0, -v.rotDeg, 0f, 0f, 1f)
-            Matrix.scaleM(mvp, 0, hw, hh, 1f)
-
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, slot.texId)
-            GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
-            GLES20.glUniformMatrix4fv(uStMatrix, 1, false, slot.decoder.stMatrix, 0)
-            GLES20.glUniform1f(uAlpha, v.opacity.coerceIn(0f, 1f))
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        }
-
-        // 2) دمج طبقة Skia GPU (النصوص + الصور + السكريبتات + الواجهات) فوق الفيديو
-        Matrix.setIdentityM(mvp, 0)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, overlayTexId)
-        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
-        GLES20.glUniformMatrix4fv(uStMatrix, 1, false, identity, 0)
-        GLES20.glUniform1f(uAlpha, 1f)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNanos)
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)
     }
@@ -281,8 +302,8 @@ class GlExportCompositor(
             GLES20.glDeleteTextures(1, intArrayOf(slot.texId), 0)
         }
         videoSlots.clear()
-        try { overlaySurface.release() } catch (_: Exception) {}
-        try { overlaySt.release() } catch (_: Exception) {}
+        bgSlot.release()
+        fgSlot.release()
         try { ovThread.quitSafely() } catch (_: Exception) {}
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)

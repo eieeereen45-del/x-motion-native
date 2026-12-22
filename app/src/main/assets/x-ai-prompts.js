@@ -207,6 +207,10 @@ ${buildLiveMap()}
     if (added && window.lucide) lucide.createIcons();
   }
 
-  setTimeout(injectButtons, 300);
-  setInterval(injectButtons, 900);
+  let aiBtnTimer = 0;
+  document.addEventListener("click", () => {
+    clearTimeout(aiBtnTimer);
+    aiBtnTimer = setTimeout(injectButtons, 110);
+  }, true);
+  setTimeout(injectButtons, 350);
 })();

@@ -42,13 +42,15 @@ object StageRenderer {
         forExport: Boolean = false,
         overrides: List<ClipOverride>? = null,
         transparentBg: Boolean = false,
-        skipVideoClips: Boolean = false
+        skipVideoClips: Boolean = false,
+        allowedClipIndices: Set<Int>? = null
     ) {
         if (!transparentBg) canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
         val ovMap = if (!overrides.isNullOrEmpty()) overrides.associateBy { it.idx } else null
         val indexed = state.clips.mapIndexed { idx, clip -> idx to clip }
             .filter { (idx, c) ->
+                if (allowedClipIndices != null && idx !in allowedClipIndices) return@filter false
                 val ov = ovMap?.get(idx)
                 val op = ov?.opacity ?: c.opacity
                 val st = if (ov != null && ov.start >= 0f) ov.start else c.start
@@ -58,6 +60,7 @@ object StageRenderer {
             .sortedBy { it.second.track }
 
         for ((idx, c) in indexed) {
+            if (c.type == ClipType.VIDEO && skipVideoClips) continue
             val ov = ovMap?.get(idx)
             val cx = (ov?.x ?: c.x) * w
             val cy = (ov?.y ?: c.y) * h
@@ -78,7 +81,6 @@ object StageRenderer {
 
             when (c.type) {
                 ClipType.IMAGE, ClipType.VIDEO -> {
-                    if (c.type == ClipType.VIDEO && skipVideoClips) { canvas.restore(); continue }
                     val bmp = c.bitmap
                     if (bmp != null && !bmp.isRecycled) {
                         val fit = min((w * 0.70f) / bmp.width, (h * 0.70f) / bmp.height)

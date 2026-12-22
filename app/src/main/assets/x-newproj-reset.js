@@ -46,5 +46,5 @@
     }, 150);
   }, true);
 
-  setInterval(normalizeNewClipNumbers, 300);
+  setInterval(() => { if (!window.__xmEditingActive && !(window.S && window.S.playing)) normalizeNewClipNumbers(); }, 1800);
 })();

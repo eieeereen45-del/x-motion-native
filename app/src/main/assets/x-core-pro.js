@@ -102,7 +102,7 @@
     }
   };
 
-  setInterval(() => MemoryManager.sweep(), 700);
+  setInterval(() => { if (!window.__xmEditingActive && !window.__xmExporting) MemoryManager.sweep(); }, 2500);
 
   // =========================================================================
   // 3) محرك الصوت المستقل (Web Audio Buffer Engine — صفر لاق مع تعدد المسارات)

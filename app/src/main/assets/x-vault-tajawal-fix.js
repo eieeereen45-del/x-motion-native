@@ -56,6 +56,6 @@
     setTimeout(repairVaultGrids, 250);
   }, true);
 
-  setInterval(repairVaultGrids, 700);
+  // تم إيقاف المؤقت المتكرر والاكتفاء بمستمع النقر لتحسين استجابة اللمس
   setTimeout(repairVaultGrids, 300);
 })();

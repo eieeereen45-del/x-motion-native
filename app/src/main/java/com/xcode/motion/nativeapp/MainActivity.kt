@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     private val audioFileCache = ConcurrentHashMap<String, File>()
     private val videoRawCache = ConcurrentHashMap<String, File>()
+    private val videoIoLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var rootFrame: FrameLayout
@@ -272,7 +273,7 @@ class MainActivity : Activity() {
 
         proxyEngine = ProxyCacheEngine(this)
         videoProxyTranscoder = VideoProxyTranscoder(this)
-        proxyStageView = ProxyStageView(this).apply { visibility = View.INVISIBLE }
+        proxyStageView = ProxyStageView(this).apply { visibility = View.INVISIBLE; isClickable = false; isFocusable = false }
         rootFrame.addView(proxyStageView, FrameLayout.LayoutParams(1, 1))
 
         timelineView = NativeTimelineView(
@@ -448,22 +449,41 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun saveVideoChunk(clipId: String, base64Chunk: String, append: Boolean) {
-            try {
-                val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                val f = File(cacheDir, "vraw_$safe.mp4")
-                val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
-                FileOutputStream(f, append).use { it.write(bytes) }
-                videoRawCache[clipId] = f
-            } catch (_: Exception) {}
+            synchronized(videoIoLock) {
+                try {
+                    val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    val tmp = File(cacheDir, "vraw_$safe.tmp")
+                    val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
+                    FileOutputStream(tmp, append).use { it.write(bytes) }
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun commitVideoUpload(clipId: String) {
+            synchronized(videoIoLock) {
+                try {
+                    val safe = clipId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    val tmp = File(cacheDir, "vraw_$safe.tmp")
+                    val finalFile = File(cacheDir, "vraw_$safe.mp4")
+                    if (tmp.exists() && tmp.length() > 0L) {
+                        if (finalFile.exists()) finalFile.delete()
+                        if (tmp.renameTo(finalFile)) videoRawCache[clipId] = finalFile
+                    } else if (finalFile.exists() && finalFile.length() > 0L) {
+                        videoRawCache[clipId] = finalFile
+                    }
+                } catch (_: Exception) {}
+            }
         }
 
         @JavascriptInterface
         fun requestVideoProxy(clipId: String) {
             if (isExporting) return
+            commitVideoUpload(clipId)
             val raw = videoRawCache[clipId] ?: return
             videoProxyTranscoder.enqueue(clipId, raw) { id, proxyFile ->
                 val url = "file://" + proxyFile.absolutePath
-                evalJs("window.XNativeBridge && window.XNativeBridge.onVideoProxyReady('$id', '$url')")
+                evalJs("window.XNativeBridge && window.XNativeBridge.onVideoProxyReady(" + JSONObject.quote(id) + ", " + JSONObject.quote(url) + ")")
             }
         }
 

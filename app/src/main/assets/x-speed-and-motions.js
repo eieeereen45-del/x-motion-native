@@ -372,9 +372,10 @@
   window.addEventListener('online', syncRemoteEffectsQuietly);
 
   setInterval(() => {
+    if (window.__xmEditingActive || (window.S && window.S.playing)) return;
     ensureSpeedRow();
     syncScriptDurations();
-  }, 450);
+  }, 2500);
 
   document.addEventListener('click', (e) => {
     if (e.target && e.target.closest && e.target.closest('#btn-vault-studio')) {
